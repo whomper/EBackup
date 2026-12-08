@@ -109,8 +109,9 @@ int dir_read(const char *dir, int flags, int (*fn)(void *u, const DR_ENT *e), vo
 	old = Fgetdta();
 	Fsetdta(&dta);
 	for (r = Fsfirst(mask, (flags & DR_VISIBLE) ? 0x10 : 0x17); r == 0; r = Fsnext()) {
-		if ((dta.d_attrib & 0x08) || is_dots(dta.d_fname))
-			continue;
+		if ((dta.d_attrib & 0x08) || is_dots(dta.d_fname) ||
+		    ((flags & DR_VISIBLE) && (dta.d_attrib & 0x06)))
+			continue;	/* (TOS gives hidden and system files with 0x10 too: left out here) */
 		e.name = dta.d_fname;
 		e.size = (long)dta.d_length;
 		e.date = dta.d_date;

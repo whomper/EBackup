@@ -6,8 +6,8 @@ C:\\DIRTEST.TXT names with flags 0, DR_VISIBLE and DR_NOLINKS, and says each ent
 
   tos MACHINE...  TOS's own GEMDOS (machines.py: ST is TOS 1.04, Falcon-4 4.04, TT 3.06, STE 1.62; FireBee
                   EmuTOS) on a real FAT floppy in A: (mtools): a file, a hidden one, a system one, a read-only
-                  one, a folder with a file, a volume label. Flags 0: every one but the label; DR_VISIBLE: the
-                  same (Fsfirst's 0x10, as the file dialog has always asked, gives hidden and system files on
+                  one, a folder with a file, a volume label. Flags 0: every one but the label; DR_VISIBLE: not the
+                  hidden or system one (Fsfirst's 0x10 gives them on
                   TOS 1.04 and 4.04); the attributes as TOS keeps them; a folder that isn't there < 0.
   ext2            FreeMiNT 1.17 with XaAES (common/tests/xaaes, make base there once), D: an ext2 drive
                   (run.py --ext2): long names, case kept, a name beginning with a dot (left out with
@@ -99,10 +99,10 @@ def run_tos(work, spec):
     check("DR done" in log, "%s: DIRTEST.PRG ran" % what)
     check(sorted(root0) == ["A.TXT", "FOLDER", "HIDDEN.TXT", "RO.TXT", "SYSTEM.TXT"],
           "%s: flags 0, every entry but the volume label: %s" % (what, sorted(root0)))
-    # Fsfirst's attribute 0x10, as the file dialog has always asked: TOS 1.04 and 4.04 give hidden and
-    # system files with it all the same (measured 8 Dec 2026), so DR_VISIBLE lists what flags 0 does here
-    check(sorted(root1) == sorted(root0),
-          "%s: DR_VISIBLE, Fsfirst's 0x10 as before (TOS gives hidden and system files with it): %s" % (what, sorted(root1)))
+    # TOS 1.04 and 4.04 give hidden and system files with Fsfirst's 0x10 (measured 8 Dec 2026): DR_VISIBLE
+    # leaves them out itself, as MiNT does (decided 8 Dec 2026)
+    check(sorted(root1) == ["A.TXT", "FOLDER", "RO.TXT"],
+          "%s: DR_VISIBLE leaves out the hidden and system files: %s" % (what, sorted(root1)))
     check(root0.get("HIDDEN.TXT", (0, 0))[1] & 0x02 and root0.get("SYSTEM.TXT", (0, 0))[1] & 0x04 and
           root0.get("RO.TXT", (0, 0))[1] & 0x01 and root0.get("FOLDER", (0, 0))[1] & 0x10 and
           root0.get("A.TXT") == (4, root0.get("A.TXT", (0, 0))[1]),

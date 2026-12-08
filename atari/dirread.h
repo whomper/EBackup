@@ -32,10 +32,10 @@ typedef struct {
 } DR_ENT;
 
 /* flags */
-#define DR_VISIBLE 1	/* what the file dialog shows, as it did before (Fsfirst with attribute 0x10): on MiNT
-			   no hidden or system file and no name beginning with a dot (ext2's hidden); elsewhere
-			   Fsfirst's 0x10, which on TOS 1.04 and 4.04 still gives hidden and system files
-			   (tests/dirread, 8 Dec 2026), so they are listed there */
+#define DR_VISIBLE 1	/* what the file dialog shows: no hidden or system file anywhere (decided 8 Dec 2026:
+			   TOS 1.04 and 4.04 give them with Fsfirst's 0x10, so the dialog had listed them there
+			   while MiNT left them out; dir_read leaves them out on TOS too), and on MiNT no name
+			   beginning with a dot (ext2's hidden) */
 #define DR_NOLINKS 2	/* MiNT: leave out symbolic links (a backup's walk: a link to a folder above would
 			   lead round for ever); without it a link counts as what it points to */
 
