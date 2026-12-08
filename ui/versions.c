@@ -144,8 +144,9 @@ static short versions_dialog(const char *name, short *folder)
 	t[*folder ? o_folder : o_place].ob_state |= SELECTED;
 	t[o_row[0]].ob_state |= SELECTED;
 	dlg_name("Restore");
+	run_open(t);
 	for (;;) {
-		r = dlg_modal(t, -1, o_cancel);
+		r = run_do(t, -1, o_cancel);
 		if (r < 0 || r == o_cancel) {
 			chosen = -1;
 			break;
@@ -157,12 +158,14 @@ static short versions_dialog(const char *name, short *folder)
 		if (r == o_up || r == o_down) {
 			short nt = (short)(top + (r == o_up ? -1 : 1));
 			t[r].ob_state &= ~SELECTED;
+			dlg_draw(t, r);
 			if (nt < 0 || nt + VROWS > nv)
 				continue;
 			top = nt;
 			for (i = 0; i < rows; i++) {
 				t[o_row[i]].ob_spec = (long)vr[top + i].text;
 				t[o_row[i]].ob_state = (short)(top + i == chosen ? SELECTED : 0);
+				dlg_draw(t, o_row[i]);
 			}
 			continue;
 		}
@@ -171,9 +174,15 @@ static short versions_dialog(const char *name, short *folder)
 				short k;
 				chosen = (short)(top + i);
 				for (k = 0; k < rows; k++)
-					t[o_row[k]].ob_state = (short)(k == i ? SELECTED : 0);
+					if (t[o_row[k]].ob_state != (short)(k == i ? SELECTED : 0)) {
+						t[o_row[k]].ob_state = (short)(k == i ? SELECTED : 0);
+						dlg_draw(t, o_row[k]);
+					}
 			}
 	}
+	dlg_close();
+	if (r > 0)
+		t[r].ob_state &= ~SELECTED;
 	db_free(&b);
 	return chosen;
 }

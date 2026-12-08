@@ -719,6 +719,9 @@ int app_main(void)
 	av_exit();
 	v_clsvwk(vdi_h);
 	crash_remove();
+	/* for the rigs (NATFEATS=1 alone, guidelines 6.5): the program got to its end, every step of its quit done
+	   (row 5's run.py --expect) */
+	nf_debug("EBACKUP quit\n");
 	appl_exit();
 	return 0;
 }

@@ -192,4 +192,5 @@ binary/ebackup.hyp: docs/GUIDE.md common/tools/mkhelp.py VERSION docs/front.json
 # apt install aranym): the window, Compare with no Gateway there (its alert), ^Q; shots in build/aranym/shots
 aranym: binary/ebackup.prg
 	python3 common/tests/aranym/run.py build/aranym binary/ebackup.prg --copy tests/aranym/ebackup.inf --wait 40 \
+	  --expect "EBACKUP job compare" --expect "EBACKUP quit" \
 	  --steps "shot; click 40 8; wait 2; click 70 28; wait 6; shot; key Return; wait 3; ctrl d; wait 25; shot; key Return; wait 3; shot; ctrl q; wait 8; shot"

@@ -155,6 +155,8 @@ void job_restore(BSET *s, const char *where);	/* run it ("Restored 3 files to WH
 void restore_start(void);		/* Restore...: what is chosen, its versions, the dialog */
 
 /* dialogs (dialogs.c) */
+short run_open(OBJECT *t);		/* a dialog opened once (dlg_open), drawn as common draws it */
+short run_do(OBJECT *t, short start, short cancel);	/* its dlg_do, as dlg_modal's answer */
 int  dlg_settings(void);
 int  dlg_set(BSET *s, int is_new);	/* the Backup set dialog: 1 OK */
 void dlg_about(void);
