@@ -45,6 +45,17 @@ typedef struct {
    entries, "." and ".." and the volume label left out, each to fn (which
    gives 0 to go on). 0, or < 0 when the folder can't be read */
 int fs_list(const char *dir, int (*fn)(void *u, const FSENT *e), void *u);
+/* n bytes of path from off into buf, the file opened, read and closed in
+   the one call (no file open across an event call): the bytes read (fewer
+   at its end), < 0 when it can't be read */
+long fs_read(const char *path, long off, void *buf, long n);
+/* the file as it is now (its size, date, time and attributes in e, the name
+   left 0): 0, or < 0 when it is gone */
+int fs_stat(const char *path, FSENT *e);
+/* the file's archive bit cleared, if it is still as the walk saw it (its
+   size, date and time): 1 cleared, 0 it changed meanwhile (left set, so the
+   next backup takes it again), < 0 an error */
+int fs_clear_archive(const char *path, long size, unsigned short date, unsigned short time);
 
 /* the marks */
 #define SM_SAME    0

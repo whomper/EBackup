@@ -1,0 +1,91 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 AERA | Erez Yaary */
+/*
+ * xfer.h - a backup set backed up to the Gateway's backup service
+ * (backupgate, gate/backupgate.py), a step at a time: the program's Back up
+ * now, and phase 2's accessory as it is (decided 8 Dec 2026).
+ *
+ * The steps, each one request to the Gateway at most (common's http.c,
+ * whose waits give the machine its turns through pf_idle):
+ *   the set's last version (one answer: its manifest)
+ *   the set's folders, a folder a step (scan.h): what is New and Changed
+ *   begin: the files the Gateway has safe already from a backup cut short
+ *   each file a piece a step: read (opened and closed in the step), its
+ *     CRC-32 taken as it goes (common's crc32.c), sent; the last piece with
+ *     its CRC; "safe" back, and only then the archive bit cleared, where
+ *     the file is still as it was seen
+ *   the list of every file now in the set, in pieces
+ *   commit: the version made; the files the Gateway still misses sent
+ *     and commit asked again
+ * A file that changes while it is read is read again from its start, once;
+ * changing again, it is left out of this backup (and counted).
+ *
+ * No GEM here: built for this computer too (tests/itest.py, against a real
+ * backupgate). Its memory: one piece buffer, the manifest, the walk.
+ */
+#ifndef EB_XFER_H
+#define EB_XFER_H
+
+#include "manifest.h"
+#include "scan.h"
+
+/* where it is */
+#define XS_MANIFEST 0
+#define XS_SCAN     1
+#define XS_BEGIN    2
+#define XS_SEND     3
+#define XS_LIST     4
+#define XS_COMMIT   5
+#define XS_DONE     6
+#define XS_FAILED   7
+
+/* why it failed: the UI says it in its words */
+#define XE_NONE     0
+#define XE_GATE     1	/* the Gateway doesn't answer */
+#define XE_REFUSED  2	/* it answered with a refusal (status, its text in why) */
+#define XE_FULL     3	/* the Gateway's disk is full */
+#define XE_MEMORY   4
+#define XE_ANSWER   5	/* an answer that isn't what was asked for */
+#define XE_STOPPED  6	/* the user stopped it */
+
+typedef struct {
+	/* given */
+	char base[96];			/* "http://192.168.1.x:8980" */
+	char atari[33], set[32];
+	SCANSET walk;
+	short keep;
+	short clearbit;
+	long piece;			/* bytes a put: 8 KB on a 1 MB ST, up to 32 KB elsewhere */
+	/* where it is */
+	int state;
+	MANIFEST man;			/* the last version */
+	MANIFEST safe;			/* begin's: safe already */
+	SCAN scan;
+	long fi;			/* the file being sent (scan.f's index) */
+	long off;			/* how far into it */
+	unsigned long crc;		/* of what was sent of it */
+	short tries;			/* reads of this file begun (a file that changes: twice) */
+	unsigned char *skip;		/* per file: 1 left out (it kept changing) */
+	long li;			/* the list: the next file to put in it */
+	short rounds;			/* commits asked */
+	char *buf;
+	/* what it did */
+	long files_sent, bytes_sent, files_left_out, bits_kept;
+	char version[24];		/* the version made */
+	/* why it failed */
+	int error;			/* XE_* */
+	int status;			/* the Gateway's HTTP status, where it answered */
+	char why[160];			/* its words, or http.c's */
+} BACKUP;
+
+/* gate: the Gateway's address and port; 0, or XE_MEMORY */
+int  bk_begin(BACKUP *b, const char *gate, unsigned short port, const char *atari, const char *set,
+	      const SCANSET *walk, short keep, short clearbit, long piece);
+/* one step: 1 more to do, 0 done (b->version), -1 failed (b->error) */
+int  bk_step(BACKUP *b);
+void bk_free(BACKUP *b);
+
+/* the request path's value, percent-encoded (the Atari's bytes kept: %XX) */
+void url_add(char *out, long size, const char *key, const char *value);
+
+#endif

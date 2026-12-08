@@ -34,7 +34,7 @@ LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/ata
 
 # the engine (src/, no GEM: also built for this computer), the Atari runtime
 # and the GEM side; the lists grow with phase 1
-CORE    := manifest scan store util dirlist futil
+CORE    := manifest scan store xfer crc32 http conn inflate tls_none util dirlist futil
 ATARI   := libc tos gem fs_tos plat_tos
 UI      := main cpucheck
 
@@ -96,6 +96,13 @@ HOSTSRC    := $(foreach m,$(CORE),$(firstword $(wildcard src/$(m).c common/src/$
 $(OBJDIR)/unit: tests/host/unit.c $(HOSTSRC) $(HDRS) tests/host/fakefs.h | $(OBJDIR)
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ tests/host/unit.c $(HOSTSRC)
 
+# make itest: the engine against a real backupgate, on a port and a store of
+# its own (tests/itest.py starts it)
+$(OBJDIR)/itest: tests/host/itest.c $(HOSTSRC) $(HDRS) tests/host/fakefs.h | $(OBJDIR)
+	$(HOSTCC) $(HOSTCFLAGS) -o $@ tests/host/itest.c $(HOSTSRC)
+itest: $(OBJDIR)/itest
+	python3 tests/itest.py $(OBJDIR)/itest
+
 # what make test runs: the engine's tests, backupgate's tests, and where the cross compiler is
 # here, the 68000 build checked for odd word and long accesses (common's
 # oddaccess.py). It needs no cross compiler (CI's test job has none; its
@@ -119,4 +126,4 @@ binary $(OBJDIR):
 clean:
 	rm -rf $(OBJDIR) binary dist
 
-.PHONY: all test gatetest clean
+.PHONY: all test itest gatetest clean

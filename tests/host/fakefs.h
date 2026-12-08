@@ -19,4 +19,7 @@ extern const char *fake_unreadable;
 void fake_clear(void);
 void fake_add(const char *path, long size, unsigned short date, unsigned short time, unsigned char attr);
 FAKEFILE *fake_find(const char *path);
+extern const char *fake_change_path;
+extern int fake_change_at, fake_change_every, fake_reads;
+unsigned char fake_byte(const FAKEFILE *f, long at);
 #endif

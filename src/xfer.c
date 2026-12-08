@@ -1,0 +1,374 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 AERA | Erez Yaary */
+/*
+ * xfer.c - a backup set to the Gateway, a step at a time (xfer.h).
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "xfer.h"
+#include "http.h"
+#include "conn.h"
+#include "crc32.h"
+#include "util.h"
+
+#define LIST_PIECE 32768L	/* a list request's most */
+#define ANSWER_MAX (4L << 20)	/* a manifest's most: some 60,000 files */
+#define QUERY 2048
+
+void url_add(char *out, long size, const char *key, const char *value)
+{
+	static const char hex[] = "0123456789ABCDEF";
+	long n = (long)strlen(out);
+	const unsigned char *v = (const unsigned char *)value;
+	if (n + (long)strlen(key) + 3 >= size)
+		return;
+	out[n++] = strchr(out, '?') ? '&' : '?';
+	while (*key)
+		out[n++] = *key++;
+	out[n++] = '=';
+	for (; *v && n + 4 < size; v++) {
+		if ((*v >= 'A' && *v <= 'Z') || (*v >= 'a' && *v <= 'z') || (*v >= '0' && *v <= '9') ||
+		    *v == '-' || *v == '.' || *v == '_' || *v == '~')
+			out[n++] = (char)*v;
+		else {
+			out[n++] = '%';
+			out[n++] = hex[*v >> 4];
+			out[n++] = hex[*v & 15];
+		}
+	}
+	out[n] = 0;
+}
+
+static void url_num(char *out, long size, const char *key, long v)
+{
+	char t[16];
+	snprintf(t, sizeof(t), "%ld", v);
+	url_add(out, size, key, t);
+}
+
+/* a request's path and query, a and s given */
+static void query(BACKUP *b, char *q, const char *what)
+{
+	snprintf(q, QUERY, "%s/v1/%s", b->base, what);
+	url_add(q, QUERY, "a", b->atari);
+	url_add(q, QUERY, "s", b->set);
+}
+
+static int fail(BACKUP *b, int error, const char *why)
+{
+	b->error = error;
+	if (why)
+		str_copy(b->why, why, sizeof(b->why));
+	b->state = XS_FAILED;
+	return -1;
+}
+
+/* one request: its HTTP status, the answer in ans; -1 when none came (b->error set) */
+static int ask(BACKUP *b, const char *url, const char *post, long post_len, SBUF *ans)
+{
+	HTTPREQ q;
+	HTTPRESP rs;
+	char err[160];
+	memset(&q, 0, sizeof(q));
+	q.url = url;
+	q.flags = HTTP_ANY;
+	q.post = post;
+	q.post_len = post_len;
+	q.ctype = post_len ? "application/octet-stream" : "text/plain";
+	q.timeout_ms = 30000;
+	sb_reset(ans);
+	if (!http_request(&q, ans, ANSWER_MAX, &rs, err, sizeof(err))) {
+		fail(b, conn_stop ? XE_STOPPED : XE_GATE, err);
+		return -1;
+	}
+	b->status = rs.status;
+	if (rs.status == 507)
+		return fail(b, XE_FULL, ans->s), -1;
+	return rs.status;
+}
+
+/* an answer that wasn't asked for: its first line said */
+static int refused(BACKUP *b, SBUF *ans)
+{
+	char *nl;
+	str_copy(b->why, ans->s ? ans->s : "", sizeof(b->why));
+	if ((nl = strchr(b->why, '\n')))
+		*nl = 0;
+	return fail(b, b->status >= 400 ? XE_REFUSED : XE_ANSWER, 0);
+}
+
+int bk_begin(BACKUP *b, const char *gate, unsigned short port, const char *atari, const char *set,
+	     const SCANSET *walk, short keep, short clearbit, long piece)
+{
+	memset(b, 0, sizeof(*b));
+	snprintf(b->base, sizeof(b->base), "http://%s:%u", gate, port);
+	str_copy(b->atari, atari, sizeof(b->atari));
+	str_copy(b->set, set, sizeof(b->set));
+	b->walk = *walk;
+	b->keep = keep;
+	b->clearbit = clearbit;
+	b->piece = piece;
+	b->state = XS_MANIFEST;
+	if (!(b->buf = malloc(piece)))
+		return fail(b, XE_MEMORY, 0), XE_MEMORY;
+	return 0;
+}
+
+/* the next file to send, from fi on; the list once there are none */
+static void next_file(BACKUP *b)
+{
+	for (b->fi++; b->fi < b->scan.nf; b->fi++) {
+		SFILE *f = &b->scan.f[b->fi];
+		MENT *s;
+		if (f->mark == SM_SAME || b->skip[b->fi])
+			continue;
+		s = man_find(&b->safe, f->path);
+		if (s && s->size == f->size && s->date == f->date && s->time == f->time) {
+			/* safe on the Gateway already, from a backup cut short */
+			if (b->clearbit && (f->attr & FA_ARCH) && fs_clear_archive(f->path, f->size, f->date, f->time) == 0)
+				b->bits_kept++;
+			continue;
+		}
+		b->off = 0;
+		b->crc = 0;
+		b->tries = 1;
+		b->state = XS_SEND;
+		return;
+	}
+	b->li = 0;
+	b->state = XS_LIST;
+}
+
+/* the file changed while it was read: read again from its start as it is now
+   (its size, date and time taken again, so the list says what was sent), or
+   left out after a second change, or when it is gone */
+static void again(BACKUP *b)
+{
+	SFILE *f = &b->scan.f[b->fi];
+	FSENT now;
+	if (b->tries >= 2 || fs_stat(f->path, &now) < 0) {
+		b->skip[b->fi] = 1;
+		b->files_left_out++;
+		next_file(b);
+		return;
+	}
+	f->size = now.size;
+	f->date = now.date;
+	f->time = now.time;
+	f->attr = now.attr;
+	b->tries++;
+	b->off = 0;
+	b->crc = 0;
+}
+
+static int send_piece(BACKUP *b, SBUF *ans)
+{
+	SFILE *f = &b->scan.f[b->fi];
+	char q[QUERY];
+	long n = f->size - b->off, r;
+	int st, last;
+	if (n > b->piece)
+		n = b->piece;
+	r = n ? fs_read(f->path, b->off, b->buf, n) : 0;
+	if (r != n) {				/* shorter, or gone: it changed */
+		again(b);
+		return 1;
+	}
+	b->crc = crc32_update(b->crc, b->buf, n);
+	last = b->off + n >= f->size;
+	if (last) {
+		FSENT now;
+		if (fs_stat(f->path, &now) < 0 || now.size != f->size || now.date != f->date || now.time != f->time) {
+			/* it changed (or went) while it was read: from its start once more */
+			again(b);
+			return 1;
+		}
+	}
+	query(b, q, "put");
+	url_add(q, QUERY, "p", f->path);
+	url_num(q, QUERY, "off", b->off);
+	url_num(q, QUERY, "size", f->size);
+	url_num(q, QUERY, "date", f->date);
+	url_num(q, QUERY, "time", f->time);
+	url_num(q, QUERY, "attr", f->attr);
+	if (last) {
+		char c[12];
+		snprintf(c, sizeof(c), "%08lx", b->crc);
+		url_add(q, QUERY, "crc", c);
+	}
+	st = ask(b, q, n ? (const char *)b->buf : "", n, ans);
+	if (st < 0)
+		return -1;
+	if (st == 409 || st == 422) {		/* the Gateway had it elsewhere, or the CRC differs: from its start */
+		if (b->tries >= 3)
+			return refused(b, ans);
+		b->tries++;
+		b->off = 0;
+		b->crc = 0;
+		return 1;
+	}
+	if (st != 200)
+		return refused(b, ans);
+	b->bytes_sent += n;
+	if (!last) {
+		b->off += n;
+		return 1;
+	}
+	if (!ans->s || strncmp(ans->s, "safe", 4))
+		return refused(b, ans);
+	b->files_sent++;
+	/* safe on the Gateway: only now the bit, where the file is as it was read */
+	if (b->clearbit && (f->attr & FA_ARCH) && fs_clear_archive(f->path, f->size, f->date, f->time) == 0)
+		b->bits_kept++;
+	next_file(b);
+	return 1;
+}
+
+static int send_list(BACKUP *b, SBUF *ans)
+{
+	SBUF l;
+	char q[QUERY];
+	int st, first = b->li == 0;
+	sb_init(&l);
+	while (b->li < b->scan.nf && l.len < LIST_PIECE - 600) {
+		SFILE *f = &b->scan.f[b->li++];
+		if (b->skip[b->li - 1])
+			continue;
+		sb_printf(&l, "%ld\t%u\t%u\t%u\t", f->size, f->date, f->time, f->attr);
+		sb_adds(&l, f->path);
+		sb_addc(&l, '\n');
+	}
+	query(b, q, "list");
+	if (first)
+		url_add(q, QUERY, "first", "1");
+	st = ask(b, q, l.len ? l.s : "", l.len, ans);
+	sb_free(&l);
+	if (st < 0)
+		return -1;
+	if (st != 200)
+		return refused(b, ans);
+	if (b->li >= b->scan.nf)
+		b->state = XS_COMMIT;
+	return 1;
+}
+
+static int commit(BACKUP *b, SBUF *ans)
+{
+	char q[QUERY], *p, *nl;
+	int st;
+	query(b, q, "commit");
+	url_num(q, QUERY, "keep", b->keep);
+	st = ask(b, q, "", 0, ans);
+	if (st < 0)
+		return -1;
+	if (st == 200 && ans->s) {
+		long i;
+		for (i = 0; ans->s[i] && ans->s[i] != '\t' && ans->s[i] != '\n' && i < (long)sizeof(b->version) - 1; i++)
+			b->version[i] = ans->s[i];
+		b->version[i] = 0;
+		b->state = XS_DONE;
+		return 0;
+	}
+	if (st != 409 || !ans->s || strncmp(ans->s, "missing ", 8) || ++b->rounds > 2)
+		return refused(b, ans);
+	/* files the Gateway has in no version (a version removed by hand, say): sent, then commit again */
+	for (p = strchr(ans->s, '\n'); p && *++p; p = nl) {
+		long i;
+		if ((nl = strchr(p, '\n')))
+			*nl = 0;
+		for (i = 0; i < b->scan.nf; i++)
+			if (!strcmp(b->scan.f[i].path, p)) {
+				b->scan.f[i].mark = SM_CHANGED;
+				b->skip[i] = 0;
+				break;
+			}
+		if (!nl)
+			break;
+	}
+	man_free(&b->safe);
+	b->fi = -1;
+	next_file(b);
+	return 1;
+}
+
+int bk_step(BACKUP *b)
+{
+	SBUF ans;
+	char q[QUERY];
+	int st, r = 1;
+	if (b->state == XS_DONE)
+		return 0;
+	if (b->state == XS_FAILED)
+		return -1;
+	if (conn_stop)
+		return fail(b, XE_STOPPED, 0);
+	sb_init(&ans);
+	switch (b->state) {
+	case XS_MANIFEST:
+	case XS_BEGIN:
+		query(b, q, b->state == XS_MANIFEST ? "manifest" : "begin");
+		st = b->state == XS_MANIFEST ? ask(b, q, 0, 0, &ans) : ask(b, q, "", 0, &ans);
+		if (st < 0) {
+			r = -1;
+			break;
+		}
+		if (st != 200) {
+			r = refused(b, &ans);
+			break;
+		}
+		{
+			long len = ans.len;
+			char *text = sb_steal(&ans);
+			if (!man_parse(b->state == XS_MANIFEST ? &b->man : &b->safe, text, len)) {
+				r = fail(b, XE_ANSWER, "not a backup list");
+				break;
+			}
+		}
+		if (b->state == XS_MANIFEST) {
+			scan_begin(&b->scan, &b->walk, &b->man);
+			b->state = XS_SCAN;
+		} else {
+			b->fi = -1;
+			next_file(b);
+		}
+		break;
+	case XS_SCAN:
+		r = scan_step(&b->scan);
+		if (r < 0) {
+			r = fail(b, XE_MEMORY, 0);
+			break;
+		}
+		if (r == 0) {
+			if (!(b->skip = calloc(b->scan.nf + 1, 1))) {
+				r = fail(b, XE_MEMORY, 0);
+				break;
+			}
+			b->state = XS_BEGIN;
+			r = 1;
+		}
+		break;
+	case XS_SEND:
+		r = send_piece(b, &ans);
+		break;
+	case XS_LIST:
+		r = send_list(b, &ans);
+		break;
+	case XS_COMMIT:
+		r = commit(b, &ans);
+		break;
+	}
+	sb_free(&ans);
+	return r;
+}
+
+void bk_free(BACKUP *b)
+{
+	man_free(&b->man);
+	man_free(&b->safe);
+	scan_free(&b->scan);
+	free(b->skip);
+	free(b->buf);
+	b->skip = 0;
+	b->buf = 0;
+}
