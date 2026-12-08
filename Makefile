@@ -35,7 +35,7 @@ LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/ata
 # the engine (src/, no GEM: also built for this computer), the Atari runtime
 # and the GEM side; the lists grow with phase 1
 CORE    := manifest scan store util dirlist futil
-ATARI   := libc tos gem fs_tos
+ATARI   := libc tos gem fs_tos plat_tos
 UI      := main cpucheck
 
 OBJDIR  := build
