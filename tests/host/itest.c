@@ -12,6 +12,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "xfer.h"
+#include "restore.h"
+#include "manifest.h"
 #include "http.h"
 #include "conn.h"
 #include "fakefs.h"
@@ -65,6 +67,61 @@ static int same_bytes(const char *set, const char *version, const char *path)
 	return ok;
 }
 
+/* a version's files restored: under to (0: each to its place), asking with answer (0: no asking) */
+static int restore(RESTORE *r, const char *set, const char *version, const char *only, const char *to, int answer,
+		   long piece)
+{
+	char url[600], err[100], dest[300];
+	SBUF body;
+	HTTPRESP rs;
+	MANIFEST m;
+	long i;
+	int res, asks = 0;
+	snprintf(url, sizeof(url), "http://127.0.0.1:%u/v1/manifest", port);
+	url_add(url, sizeof(url), "a", "Falcon");
+	url_add(url, sizeof(url), "s", set);
+	url_add(url, sizeof(url), "v", version);
+	sb_init(&body);
+	if (!http_get(url, HTTP_ANY, 0, 0, &body, 1L << 20, &rs, err, sizeof(err)) || rs.status != 200)
+		return sb_free(&body), -9;
+	if (!man_parse(&m, body.s, body.len))
+		return -9;
+	CHECK(rs_begin(r, "127.0.0.1", port, "Falcon", set, version, answer != 0, piece) == 0);
+	for (i = 0; i < m.n; i++) {
+		const MENT *e = &m.e[i];
+		if (only && strncmp(e->path, only, strlen(only)))
+			continue;
+		if (to)
+			snprintf(dest, sizeof(dest), "%s%s", to, e->path + 2);	/* C:\DOCS\X -> D:\R\DOCS\X */
+		else
+			snprintf(dest, sizeof(dest), "%s", e->path);
+		CHECK(rs_add(r, e->path, dest, e->size, e->date, e->time, e->attr, e->crc) == 0);
+	}
+	man_free(&m);
+	while ((res = rs_step(r)) > 0)
+		if (res == 2) {
+			asks++;
+			rs_answer(r, answer);
+		}
+	if (getenv("ITEST_V"))
+		printf("  restore %s: r=%d done %ld skipped %ld asked %d error %d %s\n", set, res, r->files_done,
+		       r->files_skipped, asks, r->error, r->why);
+	return res < 0 ? res : asks;
+}
+
+/* the fake file at path holds what made holds (a file made from its own path, as the backup read it) */
+static int same_file(const char *path, const char *made, long size)
+{
+	FAKEFILE *f = fake_find(path), *g = fake_find(made);
+	long i;
+	if (!f || !g || f->size != size)
+		return 0;
+	for (i = 0; i < size; i++)
+		if (fake_at(f, i) != fake_byte(g, i))
+			return 0;
+	return 1;
+}
+
 static void files(void)
 {
 	fake_clear();
@@ -87,6 +144,7 @@ int main(int argc, char **argv)
 		return 2;
 	port = (unsigned short)atoi(argv[1]);
 	store = argv[2];
+	setvbuf(stdout, 0, _IONBF, 0);
 	strcpy(http_user_agent, "EBackup/test (Atari)");
 
 	/* 1. the first backup: every file New, sent in pieces, the bits cleared once safe */
@@ -207,7 +265,45 @@ int main(int argc, char **argv)
 		sb_free(&body);
 	}
 
-	/* 10. no Gateway there: said, not hung */
+	/* 10. Restore: the first version of Documents to a folder, byte for byte, dated and with its attributes */
+	{
+		RESTORE r;
+		files();
+		CHECK(backup(&b, "Back", 1, 8192, 0) == 0);
+		strcpy(v1, b.version);
+		bk_free(&b);
+		CHECK(restore(&r, "Back", v1, 0, "D:\\R", 0, 4096) == 0);
+		CHECK(r.files_done == 5 && r.files_skipped == 0 && r.bytes_done == 116300);
+		rs_free(&r);
+		CHECK(same_file("D:\\R\\DOCS\\BUDGET.XLS", "C:\\DOCS\\BUDGET.XLS", 100000));
+		CHECK(same_file("D:\\R\\DOCS\\SUB\\L\x82TTRE.TXT", "C:\\DOCS\\SUB\\L\x82TTRE.TXT", 300));
+		CHECK(fake_find("D:\\R\\DOCS\\EMPTY.TXT") && fake_find("D:\\R\\DOCS\\EMPTY.TXT")->size == 0);
+		CHECK(fake_find("D:\\R\\DOCS\\SUB\\L\x82TTRE.TXT")->attr == FA_RDONLY);	/* no archive bit */
+		CHECK(fake_find("D:\\R\\DOCS\\BUDGET.XLS")->date == 0x5588 &&
+		      fake_find("D:\\R\\DOCS\\BUDGET.XLS")->time == 0x9000);
+		CHECK(fake_find("D:\\R\\DOCS\\SUB") && (fake_find("D:\\R\\DOCS\\SUB")->attr & FA_DIR));
+		CHECK(!fake_find("D:\\R\\DOCS\\ebackup.$$$"));
+		/* to their place, asking: Skip keeps every file as it is */
+		fake_find("C:\\DOCS\\NOTES.DOC")->size = 5;
+		CHECK(restore(&r, "Back", v1, "C:\\DOCS\\", 0, RA_SKIP, 8192) == 4);
+		CHECK(r.files_done == 0 && r.files_skipped == 4 && fake_find("C:\\DOCS\\NOTES.DOC")->size == 5);
+		rs_free(&r);
+		/* Replace: the file as it was */
+		CHECK(restore(&r, "Back", v1, "C:\\DOCS\\NOTES", 0, RA_REPLACE, 8192) == 1);
+		CHECK(r.files_done == 1 && fake_find("C:\\DOCS\\NOTES.DOC")->size == 12000);
+		rs_free(&r);
+		/* Cancel: stopped at the first */
+		CHECK(restore(&r, "Back", v1, "C:\\DOCS\\", 0, RA_CANCEL, 8192) == -1);
+		CHECK(r.error == XE_STOPPED && r.files_done == 0);
+		rs_free(&r);
+		/* a file the version hasn't: the Gateway's refusal, said */
+		CHECK(rs_begin(&r, "127.0.0.1", port, "Falcon", "Back", v1, 0, 8192) == 0);
+		CHECK(rs_add(&r, "C:\\NO.TXT", "D:\\NO.TXT", 10, 0, 0, 0, 0) == 0);
+		CHECK(rs_step(&r) == -1 && r.error == XE_REFUSED && r.status == 404);
+		rs_free(&r);
+	}
+
+	/* 11. no Gateway there: said, not hung */
 	http_close_all();
 	port = 1;
 	CHECK(backup(&b, "Documents", 1, 8192, 0) == -1 && b.error == XE_GATE);

@@ -87,3 +87,68 @@ int fs_clear_archive(const char *path, long size, unsigned short date, unsigned 
 	a = Fattrib(path, 1, dta.d_attrib & (FA_RDONLY | FA_HIDDEN | FA_SYSTEM));
 	return a < 0 ? (int)a : 1;
 }
+
+long fs_write(const char *path, long off, const void *buf, long n)
+{
+	long h = off ? Fopen(path, 1) : Fcreate(path, 0), r;
+	if (h < 0)
+		return h;
+	r = off ? Fseek(off, (short)h, 0) : 0;
+	if (r >= 0)
+		r = n ? Fwrite((short)h, n, buf) : 0;
+	Fclose((short)h);
+	return r;
+}
+
+int fs_mkdirs(const char *file)
+{
+	char p[520];
+	long n = (long)strlen(file), i;
+	if (n >= (long)sizeof(p))
+		return -64;
+	memcpy(p, file, n + 1);
+	/* each folder after the drive's root ("C:\"), made where Dcreate finds it missing */
+	for (i = 3; i < n; i++)
+		if (p[i] == '\\') {
+			long r;
+			p[i] = 0;
+			r = Dcreate(p);
+			p[i] = '\\';
+			if (r < 0 && r != -36)		/* -36: it is there already */
+				return (int)r;
+		}
+	return 0;
+}
+
+int fs_replace(const char *tmp, const char *dest)
+{
+	long r;
+	Fdelete(dest);
+	r = Frename(tmp, dest);
+	return r < 0 ? (int)r : 0;
+}
+
+int fs_settime(const char *path, unsigned short date, unsigned short time)
+{
+	unsigned short dt[2];
+	long h = Fopen(path, 0);
+	if (h < 0)
+		return (int)h;
+	dt[0] = time;
+	dt[1] = date;
+	Fdatime(dt, (short)h, 1);
+	Fclose((short)h);
+	return 0;
+}
+
+int fs_setattr(const char *path, unsigned char attr)
+{
+	long r = Fattrib(path, 1, attr & (FA_RDONLY | FA_HIDDEN | FA_SYSTEM));
+	return r < 0 ? (int)r : 0;
+}
+
+int fs_remove(const char *path)
+{
+	long r = Fdelete(path);
+	return r < 0 ? (int)r : 0;
+}

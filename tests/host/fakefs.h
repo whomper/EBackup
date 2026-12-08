@@ -11,6 +11,7 @@ typedef struct {
 	long size;
 	unsigned short date, time;
 	unsigned char attr;
+	unsigned char *data;	/* written by Restore (fs_write); 0: the bytes made from its path */
 } FAKEFILE;
 
 extern FAKEFILE fake_fs[FAKE_MAX];
@@ -19,6 +20,7 @@ extern const char *fake_unreadable;
 void fake_clear(void);
 void fake_add(const char *path, long size, unsigned short date, unsigned short time, unsigned char attr);
 FAKEFILE *fake_find(const char *path);
+unsigned char fake_at(const FAKEFILE *f, long at);	/* its byte at, written or made */
 extern const char *fake_change_path;
 extern int fake_change_at, fake_change_every, fake_reads;
 unsigned char fake_byte(const FAKEFILE *f, long at);

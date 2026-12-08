@@ -5,6 +5,7 @@
  * the attributes, the archive bit above all, are the test's to say, as a
  * real FAT disk would have them. A folder is an entry with FA_DIR.
  */
+#include <stdlib.h>
 #include <string.h>
 #include "fakefs.h"
 
@@ -15,6 +16,9 @@ const char *fake_unreadable;	/* a folder fs_list fails on */
 
 void fake_clear(void)
 {
+	int i;
+	for (i = 0; i < fake_n; i++)
+		free(fake_fs[i].data);
 	fake_n = 0;
 	fake_lists = 0;
 	fake_unreadable = 0;
@@ -29,6 +33,7 @@ void fake_add(const char *path, long size, unsigned short date, unsigned short t
 	f->date = date;
 	f->time = time;
 	f->attr = attr;
+	f->data = 0;
 }
 
 FAKEFILE *fake_find(const char *path)
@@ -92,7 +97,7 @@ long fs_read(const char *path, long off, void *buf, long n)
 	if (n > f->size - off)
 		n = f->size - off;
 	for (i = 0; i < n; i++)
-		((unsigned char *)buf)[i] = fake_byte(f, off + i);
+		((unsigned char *)buf)[i] = fake_at(f, off + i);
 	return n;
 }
 
@@ -118,4 +123,93 @@ int fs_clear_archive(const char *path, long size, unsigned short date, unsigned 
 		return 0;
 	f->attr &= ~FA_ARCH;
 	return 1;
+}
+
+unsigned char fake_at(const FAKEFILE *f, long at)
+{
+	return f->data ? f->data[at] : fake_byte(f, at);
+}
+
+long fs_write(const char *path, long off, const void *buf, long n)
+{
+	FAKEFILE *f = fake_find(path);
+	unsigned char *d;
+	if (!off) {
+		if (!f) {
+			fake_add(path, 0, 0, 0, FA_ARCH);
+			f = fake_find(path);
+		}
+		free(f->data);
+		f->data = 0;
+		f->size = 0;
+		f->attr |= FA_ARCH;
+	}
+	if (!f || off != f->size)
+		return -36;
+	if (!(d = realloc(f->data, off + n + 1)))
+		return -39;
+	if (!f->data && off)
+		return -36;
+	memcpy(d + off, buf, n);
+	f->data = d;
+	f->size = off + n;
+	return n;
+}
+
+int fs_mkdirs(const char *file)
+{
+	char p[256];
+	size_t i, n = strlen(file);
+	if (n >= sizeof(p))
+		return -64;
+	memcpy(p, file, n + 1);
+	for (i = 3; i < n; i++)
+		if (p[i] == '\\') {
+			p[i] = 0;
+			if (!fake_find(p))
+				fake_add(p, 0, 0, 0, FA_DIR);
+			p[i] = '\\';
+		}
+	return 0;
+}
+
+int fs_remove(const char *path)
+{
+	FAKEFILE *f = fake_find(path);
+	if (!f)
+		return -33;
+	free(f->data);
+	*f = fake_fs[--fake_n];
+	return 0;
+}
+
+int fs_replace(const char *tmp, const char *dest)
+{
+	FAKEFILE *f;
+	fs_remove(dest);
+	f = fake_find(tmp);
+	if (!f)
+		return -33;
+	strncpy(f->path, dest, sizeof(f->path) - 1);
+	f->path[sizeof(f->path) - 1] = 0;
+	return 0;
+}
+
+int fs_settime(const char *path, unsigned short date, unsigned short time)
+{
+	FAKEFILE *f = fake_find(path);
+	if (!f)
+		return -33;
+	f->date = date;
+	f->time = time;
+	return 0;
+}
+
+int fs_setattr(const char *path, unsigned char attr)
+{
+	FAKEFILE *f = fake_find(path);
+	if (!f)
+		return -33;
+	f->attr = attr & (FA_RDONLY | FA_HIDDEN | FA_SYSTEM);
+	return 0;
 }

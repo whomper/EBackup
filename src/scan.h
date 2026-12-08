@@ -49,6 +49,19 @@ int fs_list(const char *dir, int (*fn)(void *u, const FSENT *e), void *u);
    the one call (no file open across an event call): the bytes read (fewer
    at its end), < 0 when it can't be read */
 long fs_read(const char *path, long off, void *buf, long n);
+/* Restore's: n bytes into path at off, the file made at off 0 and opened,
+   written and closed in the one call: the bytes written, < 0 an error */
+long fs_write(const char *path, long off, const void *buf, long n);
+/* the folders a file's path needs (C:\DOCS\SUB\X.TXT: C:\DOCS, then
+   C:\DOCS\SUB), made where they are missing: 0, < 0 an error */
+int fs_mkdirs(const char *file);
+/* tmp put in dest's place (dest removed first, if it is there): 0, < 0 */
+int fs_replace(const char *tmp, const char *dest);
+/* the file's date and time, and its attributes (read-only, hidden, system) */
+int fs_settime(const char *path, unsigned short date, unsigned short time);
+int fs_setattr(const char *path, unsigned char attr);
+int fs_remove(const char *path);
+
 /* the file as it is now (its size, date, time and attributes in e, the name
    left 0): 0, or < 0 when it is gone */
 int fs_stat(const char *path, FSENT *e);
