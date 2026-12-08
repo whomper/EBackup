@@ -29,9 +29,19 @@ sys.path.insert(0, HERE)
 import aeragate      # noqa: E402
 import backupgate    # noqa: E402
 
-aeragate.DASH_SOCKET = ""
-aeragate.say = lambda *w: LOG.append(" ".join(str(x) for x in w))
 LOG = []
+
+
+def setUpModule():
+    # (only while these tests run: the other gateways' tests read aeragate's own log)
+    global _saved
+    _saved = aeragate.DASH_SOCKET, aeragate.say
+    aeragate.DASH_SOCKET = ""
+    aeragate.say = lambda *w: LOG.append(" ".join(str(x) for x in w))
+
+
+def tearDownModule():
+    aeragate.DASH_SOCKET, aeragate.say = _saved
 
 
 def q(**kw):
