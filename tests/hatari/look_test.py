@@ -6,9 +6,8 @@ quits with no CRASH.LOG. The shots (WORK/MACHINE/shots) are what the hub and the
 
   1. the window (one set, "Gateway: 127.0.0.1, not answering")
   2. EBackup > About EBackup... (the family's About box, the icon and the tagline), Return closes it
-  3. ^, Settings, each page (General, Backup, Gateway), Esc
-  4. ^I the Backup set dialog, Esc; ^N a new one, Esc (no set added)
-  5. Help > Keys..., Return
+  3. ^, Settings; Esc empties the name field (as GEM's form_do), Undo cancels: the name kept
+  4. ^I the Backup set dialog, Undo; ^N a new one, Undo (no set added)
 
     look_test.py WORK [MACHINE]          (ST:mono by default; Falcon-4:256 for the colour icon)
 """
@@ -34,7 +33,17 @@ def check(ok, what):
 def main():
     work = os.path.abspath(sys.argv[1])
     machine = sys.argv[2] if len(sys.argv) > 2 else "ST:mono"
-    r = speed.Rig(os.path.join(work, machine.replace(":", "-")), machine, display=":96")
+    d = os.path.join(work, machine.replace(":", "-"))
+    os.makedirs(d, exist_ok=True)
+    fifo = os.path.join(d, "cmd.fifo")
+    r = speed.Rig(d, machine, display=":96", extra=["--cmd-fifo", fifo])
+
+    def undo():
+        """Undo: Cancel (3.5; Esc empties a field, as GEM's form_do does)"""
+        with open(fifo, "w") as f:
+            f.write("hatari-event keypress 0x61\n")
+        time.sleep(3)
+
     try:
         r.put(os.path.join(ROOT, "binary", "ebackup.prg"), "EBACKUP")
         r.write("EBACKUP.INF", "[OPTIONS]\nATARI=Rig\nGATE=127.0.0.1\nGATEPORT=1\n"
@@ -52,25 +61,28 @@ def main():
         r.key("ctrl+comma")
         time.sleep(6)
         r.shot("3-settings-general")
-        r.key("Escape")
-        time.sleep(3)
+        r.key("Escape")                 # empties the name field
+        time.sleep(2)
+        undo()                          # Cancel: the name stays Rig
         r.key("ctrl+i")
         time.sleep(6)
         r.shot("4-set")
-        r.key("Escape")
-        time.sleep(3)
+        undo()
         r.key("ctrl+n")
         time.sleep(6)
         r.shot("5-new-set")
-        r.key("Escape")
-        time.sleep(3)
+        undo()
         r.shot("6-after")
         r.key("ctrl+q")
         time.sleep(6)
+        r.shot("7-quit")
         check(not os.path.exists(os.path.join(r.hd, "CRASH.LOG")), "%s: every dialog opened and closed, ^Q, no CRASH.LOG"
               % what)
-        inf = open(os.path.join(r.hd, "EBACKUP.INF"), "rb").read().decode("latin-1")
-        check(inf.count("[SET]") == 1, "Esc on a new set adds none (%d sets in EBACKUP.INF)" % inf.count("[SET]"))
+        name = [n for n in os.listdir(r.hd) if n.upper() == "EBACKUP.INF"]
+        inf = open(os.path.join(r.hd, name[0]), "rb").read().decode("latin-1") if name else ""
+        check("ATARI=Rig" in inf, "Settings: Esc emptied the name, Undo cancelled: still Rig")
+        sets = inf.splitlines().count("[SET]")
+        check(sets == 1, "Undo on a new set adds none (%d sets in EBACKUP.INF)" % sets)
     finally:
         r.stop()
         r.m.stop()

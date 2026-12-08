@@ -303,7 +303,7 @@ void job_restore(BSET *s, const char *where)
 	toolbar_redraw();
 }
 
-/* Restore as it goes: "Restoring Documents: BUDGET.XLS  ·  40%" (proposed, 8 Dec 2026) */
+/* Restore as it goes: "Restoring Documents: BUDGET.XLS  ·  40%" (decided 8 Dec 2026) */
 static void r_progress(void)
 {
 	char t[120];
@@ -322,11 +322,11 @@ static void r_finished(int r)
 	if (r == 0) {
 		snprintf(t, sizeof(t), " Restored %ld file%s%s%s", rjob.files_done, rjob.files_done == 1 ? "" : "s",
 			 rwhere[0] ? " to " : "", rwhere);
-		if (rjob.files_skipped)	/* proposed, 8 Dec 2026 */
+		if (rjob.files_skipped)	/* decided 8 Dec 2026 */
 			snprintf(t + strlen(t), sizeof(t) - strlen(t), "; %ld skipped", rjob.files_skipped);
 	} else if (rjob.error == XE_STOPPED) {
 		snprintf(t, sizeof(t), " Restore of %s stopped; %ld file%s restored", job_set->name, rjob.files_done,
-			 rjob.files_done == 1 ? "" : "s");	/* proposed, 8 Dec 2026 */
+			 rjob.files_done == 1 ? "" : "s");	/* decided 8 Dec 2026 */
 		keys_flush();
 	} else {
 		t[0] = 0;
@@ -342,7 +342,7 @@ static void r_finished(int r)
 		switch (rjob.error) {
 		case XE_GATE: alert(1, "[3][The Gateway doesn't answer:|is it on?][ OK ]"); break;
 		case XE_MEMORY: alert(1, "[3][Not enough memory for|this set's list of files.][ OK ]"); break;
-		/* proposed, 8 Dec 2026 */
+		/* decided 8 Dec 2026 */
 		case XE_DISK: alert(1, "[3][The Atari's disk refused|to write %s.][ OK ]", base_name(rjob.why)); break;
 		case XE_REFUSED: alert(1, "[3][The Gateway refused the|restore:|%s][ OK ]", rjob.why); break;
 		case XE_ANSWER: alert(1, "[3][A file came back different|from the one backed up:|it was not written.][ OK ]"); break;

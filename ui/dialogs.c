@@ -139,7 +139,7 @@ int dlg_set(BSET *s, int is_new)
 		str_copy(f_rows[f_n], s->folder[f_n], FOLDERLEN);
 	f_sel = -1;
 	when = s->when;
-	db_begin(&b, SW, 18);
+	db_begin(&b, SW, 20);
 	db_band(&b, SW, " Backup set");
 	o_name = db_text(&b, 2, 2, "Name:");
 	o_name = db_field(&b, 9, 2, f_name, 24, 'X');
@@ -161,8 +161,8 @@ int dlg_set(BSET *s, int is_new)
 	db_field(&b, 13, y + 1, f_every, 2, '9');
 	db_text(&b, 16, y + 1, "hours");
 	o_start = db_button(&b, 24, y + 1, 10, "At start", SELECTABLE | RBUTTON | TOUCHEXIT);
-	o_cancel = db_button(&b, SW - 24, 17, 10, "Cancel", SELECTABLE | EXIT);
-	o_ok = db_button(&b, SW - 12, 17, 10, "OK", SELECTABLE | EXIT | DEFAULT);
+	o_cancel = db_button(&b, SW - 24, 18, 10, "Cancel", SELECTABLE | EXIT);
+	o_ok = db_button(&b, SW - 12, 18, 10, "OK", SELECTABLE | EXIT | DEFAULT);
 	db_end(&b);
 	t = b.tree;
 	t[when == W_DAILY ? o_daily : when == W_EVERY ? o_every : when == W_START ? o_start : o_hand].ob_state |= SELECTED;

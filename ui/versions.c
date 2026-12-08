@@ -239,7 +239,7 @@ void restore_start(void)
 	else
 		str_copy(name, s->name, sizeof(name));
 	if (!nv) {
-		alert(1, "[1][%s isn't on the|Gateway yet.][ OK ]", name);	/* proposed, 8 Dec 2026 */
+		alert(1, "[1][%s isn't on the|Gateway yet.][ OK ]", name);	/* decided 8 Dec 2026 */
 		return;
 	}
 	k = versions_dialog(name, &folder);
