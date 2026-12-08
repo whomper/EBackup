@@ -34,7 +34,7 @@ LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/ata
 
 # the engine (src/, no GEM: also built for this computer), the Atari runtime
 # and the GEM side; the lists grow with phase 1
-CORE    := manifest scan util dirlist
+CORE    := manifest scan store util dirlist futil
 ATARI   := libc tos gem fs_tos
 UI      := main cpucheck
 
@@ -91,7 +91,8 @@ $(OBJDIR)/archbit.prg: tests/atari/archbit.c $(OBJDIR)/crt0.o $(OBJDIR)/nf.o $(O
 HOSTCC     ?= cc
 HOSTCFLAGS := -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare \
               -Isrc -Icommon/src -Itests/host -fsanitize=address,undefined
-HOSTSRC    := $(foreach m,$(CORE),$(firstword $(wildcard src/$(m).c common/src/$(m).c))) tests/host/fakefs.c
+HOSTSRC    := $(foreach m,$(CORE),$(firstword $(wildcard src/$(m).c common/src/$(m).c))) tests/host/fakefs.c \
+              tests/host/plat_posix.c
 $(OBJDIR)/unit: tests/host/unit.c $(HOSTSRC) $(HDRS) tests/host/fakefs.h | $(OBJDIR)
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ tests/host/unit.c $(HOSTSRC)
 

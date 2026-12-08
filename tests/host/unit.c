@@ -11,6 +11,10 @@
 #include "manifest.h"
 #include "scan.h"
 #include "fakefs.h"
+#include "store.h"
+#include "plat.h"
+#include <sys/stat.h>
+#include <unistd.h>
 
 static int fails, checks;
 #define CHECK(c) do { checks++; if (!(c)) { fails++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -202,10 +206,108 @@ static void test_scan(void)
 	}
 }
 
+static char *slurp(const char *path)
+{
+	long n;
+	return pf_load(path, &n);
+}
+
+static void test_store(void)
+{
+	char path[] = "/tmp/ebackup-unit-XXXXXX";
+	char inf[64], w[24], *t;
+	BSET *s;
+	struct stat st1, st2;
+	int fd = mkstemp(path);
+	close(fd);
+	unlink(path);
+	snprintf(inf, sizeof(inf), "%s", path);
+
+	/* no file: the defaults, the name from the machine */
+	store_init(inf, "Falcon");
+	CHECK(!strcmp(opt.atari, "Falcon") && opt.keep == 5 && opt.clearbit && opt.datesize && !opt.atstart &&
+	      opt.askover && opt.gateport == 8980 && nsets == 0);
+	CHECK(store_save() == 1);			/* the first save writes it */
+	CHECK(store_save() == 0);			/* nothing changed: nothing written */
+
+	/* sets made, saved, read back */
+	s = set_new();
+	strcpy(s->name, "Documents");
+	strcpy(s->folder[s->nfolder++], "C:\\DOCS");
+	strcpy(s->folder[s->nfolder++], "C:\\LETTERS");
+	strcpy(s->leaveout, "*.BAK *.TMP");
+	when_parse(s, "daily 18:00");
+	s = set_new();
+	strcpy(s->name, "Boot disk");
+	strcpy(s->folder[s->nfolder++], "C:\\AUTO");
+	strcpy(s->folder[s->nfolder++], "C:\\*.ACC");
+	when_parse(s, "every 4");
+	opt.keep = 7;
+	strcpy(opt.gate, "192.168.1.x");
+	CHECK(store_save() == 1);
+	t = slurp(inf);
+	CHECK(t && strstr(t, "[OPTIONS]\r\n\r\n") && strstr(t, "KEEP=7\r\n\r\n") &&
+	      strstr(t, "[SET]\r\n\r\n; the set's name\r\nNAME=Documents\r\n\r\n") &&
+	      strstr(t, "FOLDER=C:\\DOCS\r\n\r\nFOLDER=C:\\LETTERS\r\n\r\n") && strstr(t, "WHEN=daily 18:00") &&
+	      strstr(t, "WHEN=every 4") && !strstr(t, "NATFEATS"));
+	free(t);
+	store_init(inf, "ST");
+	CHECK(!strcmp(opt.atari, "Falcon") && opt.keep == 7 && !strcmp(opt.gate, "192.168.1.x") && nsets == 2);
+	CHECK(nsets == 2 && !strcmp(sets[0]->name, "Documents") && sets[0]->nfolder == 2 &&
+	      !strcmp(sets[0]->folder[1], "C:\\LETTERS") && !strcmp(sets[0]->leaveout, "*.BAK *.TMP") &&
+	      sets[0]->when == W_DAILY && sets[0]->at_h == 18 && sets[0]->at_m == 0);
+	CHECK(nsets == 2 && sets[1]->when == W_EVERY && sets[1]->every == 4 && !strcmp(sets[1]->folder[1], "C:\\*.ACC"));
+	/* read back and nothing changed: the file isn't touched (its date stays) */
+	stat(inf, &st1);
+	CHECK(store_save() == 0);
+	stat(inf, &st2);
+	CHECK(st1.st_mtime == st2.st_mtime && st1.st_ino == st2.st_ino);
+	/* a set removed is a change */
+	set_delete(sets[0]);
+	CHECK(nsets == 1 && store_save() == 1);
+
+	/* WHEN in every form, and what isn't one: by hand */
+	s = sets[0];
+	when_parse(s, "daily 9:05");
+	when_text(s, w, sizeof(w));
+	CHECK(s->when == W_DAILY && !strcmp(w, "daily 09:05"));
+	when_parse(s, "START");
+	CHECK(s->when == W_START);
+	when_parse(s, "daily 24:00");
+	CHECK(s->when == W_HAND);
+	when_parse(s, "every 0");
+	CHECK(s->when == W_HAND);
+	when_parse(s, "every 100");
+	CHECK(s->when == W_HAND);
+	when_parse(s, "daily 18:00x");
+	CHECK(s->when == W_HAND);
+
+	/* keys in any case, notes and unknown keys ignored, numbers out of range: the default */
+	{
+		FILE *f = fopen(inf, "wb");
+		fputs("; a note\r\n[OPTIONS]\r\nkeep=500\r\nAtari=Mega STE\r\nWHATEVER=1\r\nNATFEATS=1\r\n"
+		      "[SET]\r\nname=A\r\nfolder=C:\\X\r\nwhen=nonsense\r\n", f);
+		fclose(f);
+	}
+	store_init(inf, "ST");
+	CHECK(opt.keep == 5 && !strcmp(opt.atari, "Mega STE") && opt.natfeats == 1 && nsets == 1 &&
+	      sets[0]->when == W_HAND && !strcmp(sets[0]->folder[0], "C:\\X"));
+	CHECK(store_save() == 0);			/* read, nothing changed: the file as it was */
+	opt.keep = 6;
+	CHECK(store_save() == 1);			/* a change: written whole, NATFEATS kept, the unknown key gone */
+	t = slurp(inf);
+	CHECK(t && strstr(t, "NATFEATS=1") && !strstr(t, "WHATEVER") && strstr(t, "KEEP=6"));
+	free(t);
+	unlink(inf);
+	while (nsets)
+		set_delete(sets[0]);
+}
+
 int main(void)
 {
 	test_manifest();
 	test_scan();
+	test_store();
 	printf("%d checks, %d failed\n", checks, fails);
 	return fails != 0;
 }
