@@ -9,9 +9,11 @@ quits with no CRASH.LOG. The shots (WORK/MACHINE/shots) are what the hub and the
   3. ^, Settings; Esc empties the name field (as GEM's form_do), Undo cancels: the name kept
   4. ^I the Backup set dialog, Undo; ^N a new one, Undo (no set added)
 
-    look_test.py WORK [MACHINE]          (ST:mono by default; Falcon-4:256 for the colour icon)
+    look_test.py WORK [MACHINE [PRG]]    (ST:mono by default; Falcon-4:256 for the colour icon;
+                                          FireBee binary/firebee/ebackup.prg for the ColdFire build)
 """
 import os
+import re
 import sys
 import time
 
@@ -22,6 +24,16 @@ sys.path.insert(0, os.path.join(ROOT, "common", "tools"))
 import speed  # noqa: E402
 
 failed = 0
+
+
+def crashed(r):
+    """a crash.log anywhere on C: (the program writes it beside itself), or a panic on the console: what, or None"""
+    for top, _, names in os.walk(r.hd):
+        for n in names:
+            if n.upper() == "CRASH.LOG":
+                return os.path.join(top, n)
+    m = re.search(r"Panic:.*", r.console())
+    return m.group(0) if m else None
 
 
 def check(ok, what):
@@ -45,7 +57,8 @@ def main():
         time.sleep(3)
 
     try:
-        r.put(os.path.join(ROOT, "binary", "ebackup.prg"), "EBACKUP")
+        prg = sys.argv[3] if len(sys.argv) > 3 else os.path.join(ROOT, "binary", "ebackup.prg")
+        r.put(prg, "EBACKUP")
         r.write("EBACKUP.INF", "[OPTIONS]\nATARI=Rig\nGATE=127.0.0.1\nGATEPORT=1\n"
                                "[SET]\nNAME=Documents\nFOLDER=C:\\DOCS\nLEAVEOUT=*.BAK *.TMP\nWHEN=daily 18:00\n")
         os.makedirs(os.path.join(r.hd, "DOCS"), exist_ok=True)
@@ -76,8 +89,8 @@ def main():
         r.key("ctrl+q")
         time.sleep(6)
         r.shot("7-quit")
-        check(not os.path.exists(os.path.join(r.hd, "CRASH.LOG")), "%s: every dialog opened and closed, ^Q, no CRASH.LOG"
-              % what)
+        bad = crashed(r)
+        check(not bad, "%s: every dialog opened and closed, ^Q, no crash (%s)" % (what, bad or "none"))
         name = [n for n in os.listdir(r.hd) if n.upper() == "EBACKUP.INF"]
         inf = open(os.path.join(r.hd, name[0]), "rb").read().decode("latin-1") if name else ""
         check("ATARI=Rig" in inf, "Settings: Esc emptied the name, Undo cancelled: still Rig")

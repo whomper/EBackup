@@ -25,6 +25,7 @@ import os
 import shutil
 import socket
 import subprocess
+import re
 import sys
 import tempfile
 import time
@@ -36,6 +37,16 @@ sys.path.insert(0, os.path.join(ROOT, "common", "tools"))
 import speed  # noqa: E402
 
 failed = 0
+
+
+def crashed(r):
+    """a crash.log anywhere on C: (the program writes it beside itself), or a panic on the console: what, or None"""
+    for top, _, names in os.walk(r.hd):
+        for n in names:
+            if n.upper() == "CRASH.LOG":
+                return os.path.join(top, n)
+    m = re.search(r"Panic:.*", r.console())
+    return m.group(0) if m else None
 
 
 def check(ok, what):
@@ -175,7 +186,8 @@ def main():
 
         r.key("ctrl+q")
         time.sleep(5)
-        check(not os.path.exists(os.path.join(r.hd, "CRASH.LOG")), "quit with ^Q, no CRASH.LOG")
+        bad = crashed(r)
+        check(not bad, "quit with ^Q, no crash (%s)" % (bad or "none"))
     finally:
         r.stop()
         r.m.stop()

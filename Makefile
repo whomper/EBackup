@@ -49,12 +49,12 @@ OBJDIR  := build
 OBJS    := $(OBJDIR)/crt0.o $(OBJDIR)/sting_s.o $(OBJDIR)/crash_s.o $(OBJDIR)/nf.o $(addprefix $(OBJDIR)/,$(addsuffix .o,$(CORE) $(ATARI) $(UI)))
 HDRS    := $(wildcard src/*.h atari/*.h ui/*.h common/src/*.h common/atari/*.h common/atari/include/*.h common/ui/*.h)
 
-all: binary/ebackup.prg
+all: binary/ebackup.prg binary/firebee/ebackup.prg
 
 # EBackup's icon for the desktop: icons/, ui/icon*.h and docs/icon*.png from common/icons/EBACKUP.txt (the family's,
 # guideline 5.5; drawn in AERA-Atari, decided 8 Dec 2026), committed; a release carries icons/
 icons:
-	python3 common/tools/appicon.py EBACKUP --rsc icons/EBACKUP.RSC --rscnv icons/EBACKUPN.RSC --icn icons/EBACKUP.ICN --mask icons/EBACKUPM.ICN --headers ui --docs docs
+	python3 common/tools/appicon.py EBACKUP --rsc icons/EBACKUP.RSC --rscnv icons/EBACKNV.RSC --icn icons/EBACKUP.ICN --mask icons/EBACKMK.ICN --headers ui --docs docs
 
 binary/ebackup.prg: $(OBJDIR)/ebackup.elf common/tools/elf2tos.py | binary
 	PRGFLAGS=7 python3 common/tools/elf2tos.py $< $@
@@ -139,10 +139,30 @@ gatetest:
 binary $(OBJDIR):
 	mkdir -p $@
 
+# the FireBee edition (every app native on the FireBee, decided 22 Nov 2026; the guidelines, 7.4): every object
+# of ebackup.elf built again as ColdFire code (-mcpu=5475) by common's mkfirebee.py, from these very rules
+binary/firebee/ebackup.prg: $(OBJDIR)/ebackup.elf common/tools/mkfirebee.py common/atari/cpucheck_cf.S common/atari/ll64.c
+	mkdir -p binary/firebee
+	python3 common/tools/mkfirebee.py --elf $(OBJDIR)/ebackup.elf $@
+
+# a release is two packages and nothing else, the same names in both (the guidelines, 7.4): dist/ebackup-x.y.zip
+# for the ST, STE, TT and Falcon, and dist/ebackup-x.y-firebee.zip with the FireBee's ebackup.prg. Every name in
+# lowercase (6.6), the icons' too, in icons/. No TLS files: EBackup makes no TLS connection
+ICONS   := icons/EBACKUP.RSC icons/EBACKNV.RSC icons/EBACKUP.ICN icons/EBACKMK.ICN
+dist: all help
+	rm -rf dist
+	mkdir -p dist/zip/icons dist/zipfb/icons
+	cp binary/ebackup.prg binary/ebackup.hyp binary/ebackup.ref dist/zip/
+	cp binary/firebee/ebackup.prg binary/ebackup.hyp binary/ebackup.ref dist/zipfb/
+	for f in $(ICONS); do l=$$(basename $$f | tr A-Z a-z); cp $$f dist/zip/icons/$$l; cp $$f dist/zipfb/icons/$$l; done
+	cd dist/zip && zip -q -9 -r ../ebackup-$(VERSION_STR).zip .
+	cd dist/zipfb && zip -q -9 -r ../ebackup-$(VERSION_STR)-firebee.zip .
+	rm -rf dist/zip dist/zipfb
+
 clean:
 	rm -rf $(OBJDIR) binary dist
 
-.PHONY: all test itest gatetest clean icons aranym help
+.PHONY: all test itest gatetest clean icons aranym help dist
 
 # the help file for ST-Guide and HypView, from docs/GUIDE.md, with the family's front page (guidelines 4.3,
 # common/tools/helpfront.py, from docs/front.json); needs hcp (common/tools/build-hcp.sh builds it):
