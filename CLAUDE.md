@@ -125,6 +125,26 @@ the approved design: https://claude.ai/artifact/Da2r1FbNvMtmKdzpNeAvpj, every re
   multitasks (MiNT with XaAES or N.AES, MagiC) the accessory runs the backup in parallel with everything else, the
   program included, and the program hands it the work rather than holding the window; on plain TOS it runs in
   short steps between other programs' events.
+- **The words beyond the mock-ups** (decided 8 Dec 2026):
+  - About box tagline: "Time travel for your files, on any Atari". The icon: the hub draws it.
+  - Info line: "Gateway: ..., connected · 3 sets · 412 MB on the Gateway" (never "Pi", guidelines 7.3).
+  - Menu bar: EBackup (About EBackup...) · File (Quit ^Q alone) · Edit (Select all ^A) · Backup (Back up now ^B,
+    Compare ^D, Restore... ^R, Stop Undo, a line, New set... ^N, Edit set... ^I, Delete set... Del) · Options
+    (Settings... ^,, a line, Write a log) · Help (EBackup help, Keys...). No Window menu (one window).
+  - Context menus: on a set Back up now, Compare, Restore..., a line, Edit set..., Delete set...; on a compared
+    file or folder Restore... (also its double click).
+  - Settings: General ("This Atari's name:", "Use the system file selector"), Backup (the mock-up's five),
+    Gateway ("Through the Gateway:" Address and Port only: no Direct connection, in Settings or Options).
+  - Alerts: "[3][The Gateway doesn't answer:|is it on?][ OK ]"; "[3][The Gateway's disk is full.|The backup
+    stopped; what|was sent is kept.][ OK ]"; "[3][The Gateway refused the|backup:|<its words>][ OK ]";
+    "[3][Not enough memory for|this set's list of files.][ OK ]"; "[2][Delete the set NAME?|Its backups stay on|the
+    Gateway.][ Delete | Cancel ]" (Cancel the default); "[2][NAME is there already.|Replace it?][ Replace | Skip |
+    Cancel ]" (Skip the default).
+  - Status line: "Backed up Documents: 14 files, 2.3 MB" (with "; 1 left out (it kept changing)"), "Compared
+    Documents: 2 new, 1 changed, 1 deleted", "Restored 3 files to C:\DOCS", "Backup of Documents stopped; what was
+    sent is kept".
+  - Gateway only: backing up to a local drive was weighed and left out of phase 1 (no hard links on FAT, slow file
+    creation on the stock machines); a phase of its own later, if wanted.
 - **Phases.** Phase 1 (approved 8 Dec 2026): the program and backupgate: backup sets, Back up now, Compare,
   Restore with versions, Settings (Backup, Gateway, General), the family's About box, help, keys, menus and
   progress bar. Phase 2 (the accessory, the schedule, the parallel run under MiNT/MagiC) starts when the owner
