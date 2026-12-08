@@ -571,6 +571,10 @@ static int exchange(int k, const URLP *p, const HTTPREQ *q, int post, const char
 		goto out;
 	}
 	rs->status = (int)status;
+	/* a turn between the head and the body: the head's lines come a byte at a time (get_line), and with the
+	   body after them in the same slice an answer's tail took a stock Falcon 40-80 ms between event calls,
+	   over a 68030's 50 (EBackup, 8 Dec 2026) */
+	conn_rest();
 	rs->range_first = h->cr_first;
 	rs->range_last = h->cr_last;
 	rs->range_total = h->cr_total;
