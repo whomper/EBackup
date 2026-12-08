@@ -218,7 +218,7 @@ int main(int argc, char **argv)
 
 	/* 6. a backup cut short goes on: the files safe already are not sent again */
 	files();
-	CHECK(backup(&b, "Resume", 1, 4096, 33) == 2);	/* BUDGET.XLS's 25 pieces and more: stopped */
+	CHECK(backup(&b, "Resume", 1, 4096, 66) == 2);	/* BUDGET.XLS's 25 pieces (a step to read each, one to send it) and more: stopped */
 	{
 		long sent = b.files_sent;
 		bk_free(&b);

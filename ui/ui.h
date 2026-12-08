@@ -85,6 +85,7 @@ void win_relayout(void);
 WIN *win_at(short mx, short my);
 int  win_tip(short mx, short my, char *out, int size);
 void toolbar_redraw(void);
+int  toolbar_pending(void);		/* a button still to draw again (one a turn) */
 int  toolbar_stop_hit(short mx, short my);
 extern int running;				/* a job (backup, compare, restore) is going */
 
@@ -101,6 +102,7 @@ extern int running;				/* a job (backup, compare, restore) is going */
 #define HEB_ATARI_PLACES HEB_ATARI	/* the system font keeps Hebrew at the Atari's places */
 void fill(GRECT *r, short color);
 void fill_forget(void);
+void text_forget(void);			/* text_at's mode and colour to be set again (another set them) */
 extern short text_pen;
 extern short text_ground;
 #define text_pen_at(p, x, y, s, n, cols, fl) \
@@ -130,6 +132,8 @@ void files_init(void);
 void files_show(const SCAN *s, const MANIFEST *m);	/* a compare's result; 0, 0 empties it */
 long files_selected(void);		/* compared files selected (Restore takes them) */
 void files_select_all(void);
+int  files_pending(void);		/* files_tick has something to draw */
+int  files_tick(void);			/* the emptied pane drawn, a turn after: 1 if it drew */
 long files_picked(const char **paths, long max);	/* the selected rows' paths (a folder's ends in "\\") */
 const char *files_here(void);		/* the folder the pane shows, "C:\\DOCS\\"; "" the top */
 void files_counts(char *text);		/* /v1/counts' answer (taken over): the Ver. column; 0 none */
@@ -144,7 +148,7 @@ void job_about_line(char *out, int n);	/* "3 sets  ·  412 MB on the Gateway" */
 short job_percent(void);		/* the job running's per cent, -1 none */
 void job_info(void);			/* the info line again, nothing asked */
 void job_at_start(void);		/* the sets due at the start, from now */
-int  job_start_due(void);		/* the next of them started: 1 */
+int  job_start_due(void);		/* the next of them started: 1; a question to the Gateway asked: 2 */
 RESTORE *job_restore_slot(void);	/* the Restore job.c runs, to fill (rs_begin, rs_add) */
 void job_restore(BSET *s, const char *where);	/* run it ("Restored 3 files to WHERE") */
 void restore_start(void);		/* Restore...: what is chosen, its versions, the dialog */

@@ -270,7 +270,8 @@ void ui_poll(void)
 }
 
 /* waiting for the network (EFTP's idle): while data moves, GEM gets a turn
-   every 50 ms; when nothing moves, a short pause */
+   every 25 ms (50 left an 8 MHz ST's turn at 115 ms with the answer's own
+   work after the wait, 8 Dec 2026); when nothing moves, a short pause */
 static long idle_seen = -1;
 static unsigned long moved_at, gem_at;
 
@@ -285,7 +286,7 @@ static void idle(void)
 		moved_at = now;
 	}
 	if (now - moved_at < 500) {
-		if (now - gem_at < 50) {
+		if (now - gem_at < 25) {
 			while (pf_ms() == now)
 				;
 			return;
@@ -611,12 +612,12 @@ int app_main(void)
 	evnt_set_m1(1, 0, 0, 1, 1);
 
 	while (!quit) {
-		short which;
+		short which, busy_turn;
 		evnt_set_m1(1, hover_x, hover_y, 1, 1);
 		main_badge_now();
-		/* while a job runs, no wait: its next step comes in this turn */
+		/* while a job runs, or a drawing waits for its turn, no wait: it comes in the next turn */
 		which = evnt_multi_(MU_MESAG | MU_KEYBD | MU_BUTTON | MU_TIMER | MU_M1, 0x101, 3, 0,
-				    running ? 0 : tip_wait(1000), msg, &ev);
+				    running || toolbar_pending() || files_pending() ? 0 : tip_wait(1000), msg, &ev);
 		aes_profile_tag((which & MU_MESAG) ? (msg[0] == WM_REDRAW ? "redraw" : msg[0] == MN_SELECTED ?
 				"menu" : "message") : (which & MU_KEYBD) ? "key" : (which & MU_BUTTON) ? "click" :
 				(which & MU_M1) ? "hover" : running ? "job" : "timer");
@@ -671,6 +672,7 @@ int app_main(void)
 				menu_update();
 			wait_release();
 		}
+		busy_turn = 0;
 		if ((which & MU_TIMER) && !running) {
 			static short started;
 			if (!started) {
@@ -681,10 +683,18 @@ int app_main(void)
 				job_at_start();
 				about_ready();
 			}
-			job_start_due();
+			busy_turn = job_start_due() == 2;	/* a question to the Gateway: this turn's work */
 		}
-		if (running)
+		/* a job's step, and what a key left to draw, in a turn with no key, click or message of its own: a key
+		   that starts a job ends its turn there (^D took 125 ms with the first folder read in it, 8 Dec 2026) */
+		if ((which & (MU_KEYBD | MU_BUTTON | MU_MESAG)) || busy_turn)
+			;
+		else if (running)
 			job_step();
+		else if (toolbar_pending())
+			toolbar_redraw();	/* the next button that changed, a turn of its own */
+		else
+			files_tick();
 	}
 
 	busy(1);

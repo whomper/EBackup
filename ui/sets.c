@@ -93,8 +93,7 @@ void sets_choose(BSET *s)
 	win_redraw_lines(&w_sets, (long)cur * 2, 2);
 	files_show(0, 0);
 	win_title(&w_files, s->name);
-	toolbar_redraw();
-	win_batch(0);
+	win_batch(0);		/* (the toolbar's buttons from the next turn: main.c, toolbar_pending) */
 	menu_update();
 }
 

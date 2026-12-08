@@ -170,21 +170,29 @@ static int send_piece(BACKUP *b, SBUF *ans)
 	int st, last;
 	if (n > b->piece)
 		n = b->piece;
-	r = n ? fs_read(f->path, b->off, b->buf, n) : 0;
-	if (r != n) {				/* shorter, or gone: it changed */
-		again(b);
-		return 1;
-	}
-	b->crc = crc32_update(b->crc, b->buf, n);
 	last = b->off + n >= f->size;
-	if (last) {
-		FSENT now;
-		if (fs_stat(f->path, &now) < 0 || now.size != f->size || now.date != f->date || now.time != f->time) {
-			/* it changed (or went) while it was read: from its start once more */
+	if (!b->have) {
+		/* a step for the disk, the next for the Gateway: the two in one took an 8 MHz ST over a job's
+		   100 ms (8 Dec 2026) */
+		r = n ? fs_read(f->path, b->off, b->buf, n) : 0;
+		if (r != n) {				/* shorter, or gone: it changed */
 			again(b);
 			return 1;
 		}
+		b->crc = crc32_update(b->crc, b->buf, n);
+		if (last) {
+			FSENT now;
+			if (fs_stat(f->path, &now) < 0 || now.size != f->size || now.date != f->date ||
+			    now.time != f->time) {
+				/* it changed (or went) while it was read: from its start once more */
+				again(b);
+				return 1;
+			}
+		}
+		b->have = 1;
+		return 1;
 	}
+	b->have = 0;
 	query(b, q, "put");
 	url_add(q, QUERY, "p", f->path);
 	url_num(q, QUERY, "off", b->off);

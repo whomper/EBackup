@@ -25,6 +25,7 @@ static BACKUP job;			/* the job running, or the last Compare's (the right pane s
 static short have_job;
 static unsigned long started;
 static BSET *job_set;
+static unsigned long status_at;	/* the status line last drawn during a job (status_due) */
 
 /* the folders of a set, as the walk takes them */
 static const char *roots[MAXFOLDER];
@@ -169,10 +170,10 @@ void job_start(short cmd)
 	job_set = s;
 	what = cmd;
 	running = 1;
+	status_at = 0;
 	conn_stop = 0;
 	started = pf_ms();
-	menu_update();
-	toolbar_redraw();
+	menu_update();		/* (the toolbar's buttons from the next turn: main.c, toolbar_pending) */
 }
 
 /* the name at the end of a path */
@@ -182,11 +183,25 @@ static const char *base_name(const char *p)
 	return b ? b + 1 : p;
 }
 
+/* the status line as a job goes, at most 4 times a second: the line and its bar drawn again took an 8 MHz ST
+   30-45 ms, every turn of a job (8 Dec 2026) */
+
+static int status_due(void)
+{
+	unsigned long now = pf_ms();
+	if (status_at && now - status_at < 250)
+		return 0;
+	status_at = now;
+	return 1;
+}
+
 /* the status line as the job goes: "Backing up Documents: BUDGET.XLS  ·  62%  ·  1 min left" (the design's) */
 static void progress(void)
 {
 	char t[120];
 	short pc = -1;
+	if (!status_due())
+		return;
 	if (job.state <= XS_SCAN) {
 		/* decided 8 Dec 2026 */
 		snprintf(t, sizeof(t), " %s %s: %ld folders", what == C_COMPARE ? "Comparing" : "Looking through",
@@ -210,6 +225,8 @@ static void progress(void)
 	}
 	main_status(t, pc);
 }
+
+static short counts_due, gateway_due, show_due;
 
 /* the Ver. column: what each file has on the Gateway (one question after a Compare) */
 static void counts(void)
@@ -242,8 +259,7 @@ static void finished(int r)
 	if (r == 0 && what == C_COMPARE) {
 		snprintf(t, sizeof(t), " Compared %s: %ld new, %ld changed, %ld deleted", job_set->name,
 			 job.scan.count[SM_NEW], job.scan.count[SM_CHANGED], job.scan.count[SM_DELETED]);
-		files_show(&job.scan, &job.man);
-		counts();
+		show_due = 1;		/* the pane made at the next quiet turn, then the Ver. column, then its rows */
 	} else if (r == 0) {
 		size_str(job.bytes_sent, sz, sizeof(sz));
 		snprintf(t, sizeof(t), " Backed up %s: %ld files, %s", job_set->name, job.files_sent, sz);
@@ -279,11 +295,10 @@ static void finished(int r)
 		bk_free(&job);
 		have_job = 0;
 		if (r == 0)
-			job_gateway_line();	/* what the Gateway holds now */
+			gateway_due = 1;	/* what the Gateway holds now: asked at the next quiet turn */
 	}
 	conn_stop = 0;
-	menu_update();
-	toolbar_redraw();
+	menu_update();		/* (the toolbar's buttons from the next turn: main.c, toolbar_pending) */
 }
 
 RESTORE *job_restore_slot(void)
@@ -295,12 +310,12 @@ void job_restore(BSET *s, const char *where)
 {
 	job_set = s;
 	what = C_RESTORE;
+	status_at = 0;
 	str_copy(rwhere, where, sizeof(rwhere));
 	running = 1;
 	conn_stop = 0;
 	started = pf_ms();
-	menu_update();
-	toolbar_redraw();
+	menu_update();		/* (the toolbar's buttons from the next turn: main.c, toolbar_pending) */
 }
 
 /* Restore as it goes: "Restoring Documents: BUDGET.XLS  ·  40%" (decided 8 Dec 2026) */
@@ -310,6 +325,8 @@ static void r_progress(void)
 	long done = rjob.bytes_done, all = rjob.bytes_total;
 	short pc = (short)(all <= 0 || done >= all ? PB_FULL : (done >> 6) * PB_FULL / ((all >> 6) + 1));
 	last_pc = (short)((pc * 100) >> 10);
+	if (!status_due())
+		return;
 	snprintf(t, sizeof(t), " Restoring %s: %s  \xF9  %d%%", job_set->name,
 		 rjob.i < rjob.n ? base_name(rjob.it[rjob.i].dest) : "", (pc * 100) >> 10);
 	main_status(t, pc);
@@ -350,8 +367,7 @@ static void r_finished(int r)
 	}
 	rs_free(&rjob);
 	conn_stop = 0;
-	menu_update();
-	toolbar_redraw();
+	menu_update();		/* (the toolbar's buttons from the next turn: main.c, toolbar_pending) */
 }
 
 static void r_step(void)
@@ -375,6 +391,12 @@ void job_step(void)
 {
 	int r;
 	if (!running)
+		return;
+	if (toolbar_pending()) {
+		toolbar_redraw();	/* the buttons that changed at the start, one a turn, before the job goes on */
+		return;
+	}
+	if (files_tick())
 		return;
 	if (what == C_RESTORE) {
 		r_step();
@@ -407,6 +429,23 @@ void job_at_start(void)
 /* the next set due at the start, once the job before has ended (main.c's loop asks) */
 int job_start_due(void)
 {
+	if (show_due && !running) {
+		show_due = 0;
+		if (have_job && job.compare)
+			files_show(&job.scan, &job.man);
+		counts_due = 1;
+		return 2;
+	}
+	if (counts_due && !running) {
+		counts_due = 0;
+		counts();
+		return 2;
+	}
+	if (gateway_due && !running) {
+		gateway_due = 0;
+		job_gateway_line();
+		return 2;
+	}
 	while (at_start_next >= 0 && at_start_next < nsets && !running) {
 		BSET *s = sets[at_start_next++];
 		if (opt.atstart || s->when == W_START) {

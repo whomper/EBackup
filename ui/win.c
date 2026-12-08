@@ -236,7 +236,18 @@ static void draw_toolbar(GRECT *clip)
 	GRECT r = r_tool;
 	if (!intersect(clip, &r))
 		return;
-	tool_seen = tool_state();
+	{
+		/* what is on the screen now: the buttons this clip covers (toolbar_redraw draws one at a time) */
+		short now = tool_state(), i;
+		if (tool_seen < 0 || (clip->x <= r_tool.x && clip->x + clip->w >= r_tool.x + r_tool.w))
+			tool_seen = now;
+		else
+			for (i = 0; i < NBUT; i++) {
+				GRECT b = but[i];
+				if (intersect(clip, &b))
+					tool_seen = (short)((tool_seen & ~(4 << i)) | (now & (4 << i)));
+			}
+	}
 	tool_states();
 	objc_draw(tool_tree, 0, 8, r.x, r.y, r.w, r.h);
 	r = r_badge;
@@ -248,14 +259,13 @@ static void draw_toolbar(GRECT *clip)
 
 static void main_redraw(GRECT *area);
 
-/* only what changed: the buttons that came on or went off, in one box
-   from the first to the last of them (the whole bar, an objc_draw of its
-   buttons, took an 8 MHz ST 75-95 ms, and each objc_draw some 30 ms
-   however little it drew: four buttons each in its own, 130 ms; 31 Oct
-   2026); the connection or the site changed, the whole bar */
+/* only what changed, and a button a turn: the one that came on or went off, Stop first (the user's way out),
+   the others at the turns after it (main.c asks while toolbar_pending()). The whole bar, an objc_draw of its
+   buttons, took an 8 MHz ST 75-100 ms, a button some 30 ms (31 Oct, 8 Dec 2026): a job's start drew the whole
+   bar in the key's turn, 125 ms with the rest; the connection or the site changed, the whole bar */
 void toolbar_redraw(void)
 {
-	short now, diff, i, x0 = 32767, x1 = -1;
+	short now, diff, i, k = -1;
 	GRECT b;
 	if (main_h <= 0)
 		return;
@@ -265,21 +275,26 @@ void toolbar_redraw(void)
 		main_redraw(&r_tool);
 		return;
 	}
-	for (i = 0; i < NBUT; i++)
-		if (diff & (4 << i)) {
-			if (but[i].x < x0)
-				x0 = but[i].x;
-			if (but[i].x + but[i].w > x1)
-				x1 = but[i].x + but[i].w;
-		}
-	if (x1 < 0)
+	if (diff & (4 << B_STOP))
+		k = B_STOP;
+	for (i = 0; k < 0 && i < NBUT; i++)
+		if (diff & (4 << i))
+			k = i;
+	if (k < 0)
 		return;
-	b.x = x0 - 3;		/* the frames and a 3D edge, outside the buttons */
-	b.w = x1 - x0 + 6;
-	b.y = but[0].y - 3;
-	b.h = but[0].h + 6;
+	b.x = but[k].x - 3;		/* the frame and a 3D edge, outside the button */
+	b.w = but[k].w + 6;
+	b.y = but[k].y - 3;
+	b.h = but[k].h + 6;
 	if (intersect(&r_tool, &b))
 		main_redraw(&b);
+	else
+		tool_seen = (short)((tool_seen & ~(4 << k)) | (now & (4 << k)));
+}
+
+int toolbar_pending(void)
+{
+	return main_h > 0 && tool_seen >= 0 && tool_state() != tool_seen;
 }
 
 int toolbar_stop_hit(short mx, short my)
@@ -496,6 +511,7 @@ static void draw_divider(GRECT *r)
 	p[2] = r->x + r->w - 1;
 	p[3] = r->y + r->h - 1;
 	vswr_mode(vdi_h, 1);
+	text_forget();
 	vr_recfl(vdi_h, p);
 }
 
@@ -523,7 +539,9 @@ static void draw_main(GRECT *clip)
 {
 	short i;
 	GRECT r;
+	text_forget();
 	draw_toolbar(clip);
+	text_forget();		/* (objc_draw's) */
 	for (i = 0; i < NPANE; i++) {
 		WIN *w = panes[i];
 		r = w->box;
@@ -545,6 +563,7 @@ static void draw_main(GRECT *clip)
 		if (intersect(clip, &r) && r.h > 0) {
 			PANEBAR b = bar_of(w);
 			pb_draw(&b, &r);
+			text_forget();	/* (common's bar sets the VDI's own) */
 		}
 	}
 	r = div_v();
@@ -987,9 +1006,11 @@ void win_focus(WIN *w)
 	if (w == focus)
 		return;
 	focus = w;
+	/* the two headers in one drawing: each on its own paid the AES's share again, 75 ms on an 8 MHz ST */
+	win_batch(1);
 	redraw_header(old);
 	redraw_header(w);
-	toolbar_redraw();		/* "New folder" goes where the focus is */
+	win_batch(0);
 }
 
 WIN *win_focused(void)
@@ -1222,6 +1243,7 @@ static void divider_drag(int vertical)
 	graf_mouse(FLAT_HAND, 0);		/* as Claude ST's divider */
 	clip_on(&lim);
 	vswr_mode(vdi_h, 3);			/* XOR */
+	text_forget();
 	vsl_color(vdi_h, 1);
 	/* do..while: the press may have been reported only after the
 	   release, then the pointer's place is where it was dropped */
@@ -1254,6 +1276,7 @@ static void divider_drag(int vertical)
 		graf_mouse(M_ON, 0);
 	}
 	vswr_mode(vdi_h, 1);
+	text_forget();
 	graf_mouse(ARROW, 0);
 	hover_shape = ARROW;
 	wind_update(2);

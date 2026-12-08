@@ -67,6 +67,26 @@ void fill_forget(void)
 	fill_set = -1;
 }
 
+/* text_at's writing mode and colour, set again only when they change: two VDI calls a text took an 8 MHz ST
+   some 0.5 ms, five texts a row (a pane of rows 70 of its 190 ms, 8 Dec 2026). Whatever else sets either calls
+   text_forget (here: fill, hline, line_col, frame; win.c at each area it draws) */
+static short tx_mode = -1, tx_col = -1;
+
+void text_forget(void)
+{
+	tx_mode = tx_col = -1;
+}
+
+static void tx_set(short mode, short col)
+{
+	if (tx_mode != mode)
+		vswr_mode(vdi_h, mode);
+	if (tx_col != col)
+		vst_color(vdi_h, col);
+	tx_mode = mode;
+	tx_col = col;
+}
+
 /* white and black on TOS's own screen by the CPU where it wins (common's
    scr_fill where scr_cpu_wins(), a 68000: a pane of 15 rows 25 ms of an
    8 MHz ST by the VDI); elsewhere vr_recfl, as fast or faster on a
@@ -95,6 +115,7 @@ void fill(GRECT *r, short color)
 		fill_set = color;
 	}
 	vswr_mode(vdi_h, 1);
+	tx_mode = 1;
 	vr_recfl(vdi_h, pxy);
 }
 
@@ -110,6 +131,7 @@ void hline(short x1, short x2, short y)
 		return;
 	}
 	vswr_mode(vdi_h, 1);
+	tx_mode = 1;
 	vsl_color(vdi_h, pen[P_LINE]);
 	v_pline(vdi_h, 2, pxy);
 }
@@ -218,8 +240,7 @@ void text_at(short x, short y, const char *s, long n, short cols, short flags)
 			x += (cols - (short)n) * cw;
 	}
 	if (heb_mode != HM_MAP && has_heb(out, n)) {
-		vswr_mode(vdi_h, 2);
-		vst_color(vdi_h, (flags & TX_INVERSE) ? 0 : text_pen);
+		tx_set(2, (flags & TX_INVERSE) ? 0 : text_pen);
 		if (flags & TX_LIGHT)
 			vst_effects(vdi_h, 2);
 		runs_at(x, y, out, (short)n);
@@ -240,8 +261,7 @@ void text_at(short x, short y, const char *s, long n, short cols, short flags)
 	   and 3 on a stock Falcon, 26 Oct 2026): in colour the dim pen; in
 	   black and white the text plain, then every other dot of it taken
 	   away with a fill, as the effect does */
-	vswr_mode(vdi_h, 2);
-	vst_color(vdi_h, (flags & TX_INVERSE) ? 0 : (flags & TX_LIGHT) && colour ? pen[P_DIM] : text_pen);
+	tx_set(2, (flags & TX_INVERSE) ? 0 : (flags & TX_LIGHT) && colour ? pen[P_DIM] : text_pen);
 	/* bold: the plain run struck again a pixel to the right, the pixels
 	   TOS's bold gives; never vst_effects, as NVDI's widens each letter
 	   by a pixel or more and the run drawn next covers the last ones
@@ -260,6 +280,7 @@ void text_at(short x, short y, const char *s, long n, short cols, short flags)
 		else
 			text_bold_strike(vdi_h, x, y, out, n);
 		vswr_mode(vdi_h, 2);
+		text_forget();		/* (the bold's own may have set the colour) */
 	}
 	if ((flags & TX_LIGHT) && !colour) {
 		short p[4];
@@ -312,6 +333,7 @@ void line_col(short x1, short y1, short x2, short y2, short color)
 	p[2] = x2;
 	p[3] = y2;
 	vswr_mode(vdi_h, 1);
+	tx_mode = 1;
 	vsl_color(vdi_h, color);
 	v_pline(vdi_h, 2, p);
 }
@@ -324,6 +346,7 @@ void frame(GRECT *r, short color)
 	p[2] = p[4] = r->x + r->w - 1;
 	p[5] = p[7] = r->y + r->h - 1;
 	vswr_mode(vdi_h, 1);
+	tx_mode = 1;
 	vsl_color(vdi_h, color);
 	v_pline(vdi_h, 5, p);
 }
@@ -566,7 +589,9 @@ static int stamp_cpu(MASK *m, short x, short y, short y0, short y1, short color)
 	if ((color != 0 && color != 1) || (x & 7) || x < 0 || !(base = scr_at(&bpl, &pl, &sw, &sh)) || pl > 2 ||
 	    x + MW * 16 > sw || y0 < 0 || y1 > sh)
 		return 0;
-	for (r = y0; r < y1; r++) {
+	/* the row's address stepped, not multiplied: a 68000 multiplies longs in software (2.2 ms an icon, 8 Dec 2026) */
+	base += (long)y0 * bpl + ((long)gx * pl << 1);
+	for (r = y0; r < y1; r++, base += bpl) {
 		unsigned long v = ((unsigned long)m[0][r - y][0] << 16) | m[0][r - y][1];
 		unsigned short g[3], *w;
 		short n;
@@ -582,7 +607,7 @@ static int stamp_cpu(MASK *m, short x, short y, short y0, short y1, short color)
 			g[1] = (unsigned short)v;
 			n = 2;
 		}
-		w = (unsigned short *)(base + (long)r * bpl) + (long)gx * pl;
+		w = (unsigned short *)base;
 		for (k = 0; k < n; k++, w += pl)
 			if (g[k])
 				for (q = 0; q < pl; q++)

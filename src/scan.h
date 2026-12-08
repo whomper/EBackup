@@ -82,7 +82,13 @@ typedef struct {
 	unsigned short date, time;
 	unsigned char attr;
 	unsigned char mark;		/* SM_* */
+	unsigned short dir;		/* the path's folder, its first dir & SF_DIRLEN bytes ("C:\DOCS\"), and SF_FIRST
+					   on the first file found in that folder: the pane shows a folder at a time
+					   without reading the paths again (ui/files.c) */
 } SFILE;
+
+#define SF_DIRLEN 0x7fff
+#define SF_FIRST  0x8000
 
 /* how a set is walked: its roots ("C:\DOCS", a folder and everything in
    it; "C:\*.ACC", the files a mask takes in that folder alone) and what is

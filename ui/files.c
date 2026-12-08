@@ -20,6 +20,7 @@
 #include "colours.h"
 #include "click.h"
 #include "util.h"
+#include "text.h"
 
 typedef struct {
 	const char *name;		/* the last part of its path (in the walk's or the manifest's text) */
@@ -38,6 +39,7 @@ static long nrow, caprow;
 static char *dir_pool;			/* the folders' paths of the view */
 static long dir_len, dir_cap;
 static unsigned char *sel;
+static unsigned char *flip;		/* rows only to be turned over by the draw under way (files_select_all) */
 static long nsel, cur = -1, anchor = -1;
 
 /* the Ver. column: how many versions on the Gateway hold each path (/v1/counts, sorted by path) */
@@ -51,15 +53,6 @@ static const char *const mark_word[4] = { "Same", "New", "Changed", "Deleted" };
 long files_selected(void)
 {
 	return sc ? nsel : -1;
-}
-
-/* the path's part below here, or 0 when it isn't below it */
-static const char *below(const char *path)
-{
-	size_t n = strlen(here);
-	if (!n)
-		return path;
-	return strncmp(path, here, n) ? 0 : path + n;
 }
 
 static ROW *add_row(void)
@@ -101,22 +94,52 @@ static ROW *folder_row(const char *rest, size_t n, const char *path)
 	return r;
 }
 
-static void one(const char *path, long size, unsigned short date, short mark)
+/* the walk gives a folder's files one after another: what the last file's folder came to is kept, and a file in
+   the same folder is placed without looking at its path again (300 files' paths took an 8 MHz ST 295 ms, each
+   compared with the folder shown and the folders' rows, 8 Dec 2026) */
+static size_t here_len;
+static const char *last_dir;		/* the last file's path: its folder is its first last_dlen bytes */
+static size_t last_dlen;
+static short last_in;			/* -1 not below here, 0 a file shown here, 1 in a folder row (last_row) */
+static long last_row;
+
+/* dir: a scanned file's (SFILE's dir: its folder's length, SF_FIRST at the first of a folder), or 0 for a
+   Deleted entry from the manifest, whose folder is found from its path */
+static void one(const char *path, long size, unsigned short date, short mark, unsigned short dir)
 {
-	const char *rest = below(path), *bs;
-	if (!rest)
+	size_t dl;
+	if (dir && !(dir & SF_FIRST) && last_dir) {
+		dl = last_dlen;		/* the walk's next file of the same folder */
+	} else if (!dir && last_dir && !memcmp(path, last_dir, last_dlen) && !strchr(path + last_dlen, '\\')) {
+		dl = last_dlen;		/* the same folder as the entry before */
+	} else {
+		const char *bs = dir ? path + (dir & SF_DIRLEN) - 1 : strrchr(path, '\\');
+		dl = bs ? (size_t)(bs - path) + 1 : 0;
+		last_dir = path;
+		last_dlen = dl;
+		if (dl < here_len || memcmp(path, here, here_len)) {
+			last_in = -1;
+		} else if (dl == here_len) {
+			last_in = 0;
+		} else {
+			const char *rest = path + here_len;
+			ROW *f = folder_row(rest, (size_t)(strchr(rest, '\\') - rest), path);
+			last_in = f ? 1 : -1;
+			last_row = f ? (long)(f - row) : 0;
+		}
+	}
+	if (last_in < 0)
 		return;
-	if ((bs = strchr(rest, '\\')) != 0) {
-		ROW *f = folder_row(rest, (size_t)(bs - rest), path);
-		if (f && mark != SM_SAME)
-			f->changed++;
+	if (last_in > 0) {
+		if (mark != SM_SAME)
+			row[last_row].changed++;
 		return;
 	}
 	{
 		ROW *r = add_row();
 		if (!r)
 			return;
-		r->name = rest;
+		r->name = path + dl;
 		r->path = path;
 		r->size = size;
 		r->date = date;
@@ -132,42 +155,76 @@ static int by_name(const void *a, const void *b)
 	return strcmp(x->name, y->name);
 }
 
+/* the folders' pool: every path's length, once a Compare (view() makes rows from it again and again) */
+static long pool_need;
+static short blank_due;			/* the pane emptied, to be drawn at the next turn (files_tick) */
+/* a Compare's rows (and the Ver. column after it) drawn a few at a time, one piece a turn, from the top: the
+   pane whole took an 8 MHz ST some 180 ms, and a job's turns have 100 (the guidelines' Speed, 8 Dec 2026) */
+#define PAINT_ROWS 5
+static long paint_at = -1;		/* the next of the pane's rows on the screen to draw, -1 none */
+static short progressive;		/* files_show's view: drawn so */
+
 /* the rows of the folder here */
 static void view(void)
 {
-	long i, need = 1;
+	long i;
 	nrow = 0;
 	dir_len = 0;
 	free(sel);
 	sel = 0;
 	nsel = 0;
 	cur = anchor = -1;
+	here_len = strlen(here);
+	last_dir = 0;
 	if (!sc)
 		goto done;
-	for (i = 0; i < sc->nf; i++)
-		need += (long)strlen(sc->f[i].path) + 1;
-	for (i = 0; mn && i < mn->n; i++)
-		if (!mn->e[i].seen)
-			need += (long)strlen(mn->e[i].path) + 1;
-	if (need > dir_cap) {
-		char *p = realloc(dir_pool, need);
+	if (pool_need > dir_cap) {
+		char *p = realloc(dir_pool, pool_need);
 		if (!p)
 			goto done;
 		dir_pool = p;
-		dir_cap = need;
+		dir_cap = pool_need;
 	}
 	for (i = 0; i < sc->nf; i++)
-		one(sc->f[i].path, sc->f[i].size, sc->f[i].date, sc->f[i].mark);
+		one(sc->f[i].path, sc->f[i].size, sc->f[i].date, sc->f[i].mark, sc->f[i].dir);
+	last_dir = 0;
 	for (i = 0; mn && i < mn->n; i++)
 		if (!mn->e[i].seen)
-			one(mn->e[i].path, mn->e[i].size, mn->e[i].date, SM_DELETED);
+			one(mn->e[i].path, mn->e[i].size, mn->e[i].date, SM_DELETED, 0);
 	qsort(row, nrow, sizeof(ROW), by_name);
 	sel = calloc(nrow + 1, 1);
 done:
 	w_files.total = nrow + (here[0] ? 1 : 0);	/* ".." first, below the top */
 	w_files.top = 0;
 	win_sliders(&w_files);
-	win_redraw(&w_files, 0);
+	paint_at = -1;
+	if (sc && progressive)
+		paint_at = 0;
+	else if (sc)
+		win_redraw(&w_files, 0);
+	else
+		blank_due = 1;	/* emptied: drawn at the next turn, not in the key's (another set chosen) */
+}
+
+int files_pending(void)
+{
+	return blank_due || paint_at >= 0;
+}
+
+int files_tick(void)
+{
+	if (blank_due) {
+		blank_due = 0;
+		win_redraw(&w_files, 0);
+		return 1;
+	}
+	if (paint_at < 0)
+		return 0;
+	win_redraw_lines(&w_files, w_files.top + paint_at, PAINT_ROWS);
+	paint_at += PAINT_ROWS;
+	if (paint_at >= win_rows(&w_files))
+		paint_at = -1;
+	return 1;
 }
 
 void files_counts(char *text)
@@ -202,7 +259,8 @@ void files_counts(char *text)
 		p = nl ? nl + 1 : 0;
 	}
 	ncnt = i;
-	win_redraw(&w_files, 0);
+	if (sc)
+		paint_at = 0;		/* the Ver. column, a few rows a turn */
 }
 
 /* a path's versions on the Gateway, 0 none (bytes compared as unsigned: the Gateway's order) */
@@ -238,8 +296,15 @@ const char *files_here(void)
 
 void files_show(const SCAN *s, const MANIFEST *m)
 {
+	long i;
 	sc = s;
 	mn = m;
+	/* room for the folders' rows: a row a folder read, each path at most 512 bytes (scan.c's PATH_MAX_EB), and the Deleted
+	   entries' own (each every path's length took an 8 MHz ST 35 ms for 300 files, 8 Dec 2026) */
+	pool_need = 1 + (s ? (s->folders + s->set.nroots + 1) * 512L : 0);
+	for (i = 0; s && m && i < m->n; i++)
+		if (!m->e[i].seen)
+			pool_need += (long)strlen(m->e[i].path) + 1;
 	here[0] = 0;
 	/* one folder: its files at once, as the design shows (a mask's folder, "C:\*.ACC", too) */
 	if (s && s->set.nroots == 1) {
@@ -252,7 +317,9 @@ void files_show(const SCAN *s, const MANIFEST *m)
 				strcat(here, "\\");
 		}
 	}
+	progressive = 1;
 	view();
+	progressive = 0;
 }
 
 /* the rows' first: ".." below the top */
@@ -261,9 +328,21 @@ static long first_row(void)
 	return here[0] ? 1 : 0;
 }
 
+static void two(char *o, short v)
+{
+	o[0] = (char)('0' + v / 10);
+	o[1] = (char)('0' + v % 10);
+}
+
+/* dd.mm.yy, by hand: snprintf's three numbers were a good part of a row's time on an ST */
 static void date_text(unsigned short d, char *out)
 {
-	snprintf(out, 9, "%02d.%02d.%02d", d & 31, (d >> 5) & 15, ((d >> 9) + 80) % 100);
+	two(out, (short)(d & 31));
+	out[2] = '.';
+	two(out + 3, (short)((d >> 5) & 15));
+	out[5] = '.';
+	two(out + 6, (short)(((d >> 9) + 80) % 100));
+	out[8] = 0;
 }
 
 static void draw(WIN *w, GRECT *clip)
@@ -272,6 +351,24 @@ static void draw(WIN *w, GRECT *clip)
 	short x0 = win_x0(w), cols = win_cols(w);
 	short cn = 0, cs = cols - 32, cz = cols - 22, cd = cols - 14, cv = cols - 4;
 	GRECT r;
+	if (flip) {
+		/* only the rows that came on, turned over (files_select_all) */
+		win_clip_rows(w, clip, &i, &end);
+		for (; i < w->total && i < end; i++) {
+			long k = i - first_row();
+			short y = w->work.y + w->head_h + (short)(i - w->top) * ch, p[4];
+			if (k < 0 || !flip[k])
+				continue;
+			p[0] = clip->x;
+			p[2] = clip->x + clip->w - 1;
+			p[1] = y > clip->y ? y : clip->y;
+			p[3] = y + ch < clip->y + clip->h ? y + ch - 1 : clip->y + clip->h - 1;
+			if (p[3] >= p[1])
+				scr_xor(vdi_h, p);
+		}
+		text_forget();
+		return;
+	}
 	fill(clip, 0);
 	text_ground = 0;
 	if (cs < 12) {		/* narrow: the name and the state */
@@ -295,13 +392,18 @@ static void draw(WIN *w, GRECT *clip)
 		short y = w->work.y + w->head_h + (short)(i - w->top) * ch;
 		long k = i - first_row();
 		int lit = k >= 0 && sel && sel[k];
-		short fl = lit ? TX_INVERSE : 0;
+		/* a selected row in black and white on a 68000: drawn as any other, by the CPU's text, then turned over
+		   by the CPU (scr_xor): the VDI's white text on black took an 8 MHz ST 12 ms more a row (a pane all
+		   selected, ^A: 265 ms, 8 Dec 2026) */
+		int xr = lit && !colour && scr_cpu_wins();
+		int dl = lit && !xr;
+		short fl = dl ? TX_INVERSE : 0;
 		char t[40];
 		r.x = w->work.x;
 		r.y = y;
 		r.w = w->work.w;
 		r.h = ch;
-		if (lit)
+		if (dl)
 			fill(&r, pen[P_SEL]);
 		if (k < 0) {
 			draw_arrow(x0 + cw / 2, y + 2, cw, ch - 4, 0, colour ? pen[P_DIM] : 1);
@@ -310,7 +412,7 @@ static void draw(WIN *w, GRECT *clip)
 			const ROW *e = &row[k];
 			long n = (long)strlen(e->name);
 			if (e->mark < 0) {
-				draw_folder(x0, y, lit);
+				draw_folder(x0, y, dl);
 				n = (long)(strchr(e->name, '\\') ? strchr(e->name, '\\') - e->name + 1 : n);
 				text_at(x0 + 3 * cw, y, e->name, n, cs - 4, fl | TX_RIGHT);
 				if (e->changed)
@@ -318,27 +420,51 @@ static void draw(WIN *w, GRECT *clip)
 				else
 					str_copy(t, "Same", sizeof(t));
 			} else {
-				draw_file(x0, y, lit);
+				draw_file(x0, y, dl);
 				text_at(x0 + 3 * cw, y, e->name, n, cs - 4, fl | TX_RIGHT);
 				str_copy(t, mark_word[e->mark], sizeof(t));
 			}
-			text_pen = lit ? 1 : e->mark == SM_SAME || (e->mark < 0 && !e->changed) ? pen[P_DIM] : 1;
-			text_at(x0 + cs * cw, y, t, (long)strlen(t), cols - cs, fl | TX_LTR);
+			text_pen = dl ? 1 : e->mark == SM_SAME || (e->mark < 0 && !e->changed) ? pen[P_DIM] : 1;
 			if (cz >= 0 && e->mark >= 0) {
+				/* State, Size, Date and Ver. in one text: a text_at took an 8 MHz ST 1 ms before its first
+				   character, four of them 4 ms a row (8 Dec 2026) */
+				char line[48];
+				short n = (short)(cols - cs), at, v = versions_of(e->path);	/* Ver.: "-" none yet */
+				if (n > (short)sizeof(line))
+					n = (short)sizeof(line);
+				memset(line, ' ', n);
+				at = (short)strlen(t);
+				memcpy(line, t, at < n ? at : n);
 				size_str(e->size, t, sizeof(t));
-				text_at(x0 + cz * cw, y, t, (long)strlen(t), 8, fl | TX_LTR);
+				at = (short)strlen(t);
+				if (cz - cs + at <= n)
+					memcpy(line + (cz - cs), t, at);
 				date_text(e->date, t);
-				text_at(x0 + cd * cw, y, t, 8, 8, fl | TX_LTR);
-				{
-					short v = versions_of(e->path);	/* the design's Ver.: "-" none yet */
+				if (cd - cs + 8 <= n)
+					memcpy(line + (cd - cs), t, 8);
+				at = (short)(cv - cs);
+				if (at + 2 <= n) {
+					if (!v)
+						line[at++] = '-';
+					if (v >= 10)
+						line[at++] = (char)('0' + v / 10);
 					if (v)
-						snprintf(t, sizeof(t), "%d", v);
-					else
-						str_copy(t, "-", sizeof(t));
-					text_at(x0 + cv * cw, y, t, (long)strlen(t), 3, fl | TX_LTR);
+						line[at++] = (char)('0' + v % 10);
 				}
+				text_at(x0 + cs * cw, y, line, at < n ? at : n, cols - cs, fl | TX_LTR);
+			} else {
+				text_at(x0 + cs * cw, y, t, (long)strlen(t), cols - cs, fl | TX_LTR);
 			}
 			text_pen = 1;
+		}
+		if (xr) {
+			short p[4];
+			p[0] = r.x;
+			p[1] = r.y;
+			p[2] = r.x + r.w - 1;
+			p[3] = r.y + r.h - 1;
+			scr_xor(vdi_h, p);
+			text_forget();	/* (it leaves the writing mode MD_REPLACE) */
 		}
 		if (!lit && i == cur + first_row() && cur >= 0 && w == win_focused())
 			frame(&r, colour ? pen[P_SEL] : 1);
@@ -399,6 +525,27 @@ void files_select_all(void)
 	long k;
 	if (!sel)
 		return;
+	/* in black and white on a 68000 the rows that come on are only turned over (draw()'s flip pass): drawn
+	   again, the pane's text took an 8 MHz ST 180 ms, at 0.15 ms a character (8 Dec 2026) */
+	if (!colour && scr_cpu_wins() && (flip = calloc(nrow + 1, 1)) != 0) {
+		GRECT a = w_files.work;
+		short redo = 0;
+		for (k = 0; k < nrow; k++)
+			if (!sel[k]) {
+				flip[k] = 1;
+				redo |= k == cur;	/* the cursor's frame: that row drawn again after */
+				sel[k] = 1;
+			}
+		nsel = nrow;
+		a.y += w_files.head_h;
+		a.h -= w_files.head_h;
+		win_redraw(&w_files, &a);
+		free(flip);
+		flip = 0;
+		if (redo)
+			win_redraw_lines(&w_files, cur + first_row(), 1);
+		return;
+	}
 	for (k = 0; k < nrow; k++)
 		sel[k] = 1;
 	nsel = nrow;

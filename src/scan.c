@@ -99,6 +99,7 @@ typedef struct {
 	SCAN *s;
 	const char *dir;
 	int fail;
+	int first;			/* no file of this folder kept yet */
 } LISTING;
 
 static int one(void *u, const FSENT *e)
@@ -141,6 +142,8 @@ static int one(void *u, const FSENT *e)
 		f->date = e->date;
 		f->time = e->time;
 		f->attr = e->attr;
+		f->dir = (unsigned short)(n | (l->first ? SF_FIRST : 0));
+		l->first = 0;
 		f->mark = (unsigned char)scan_mark(&s->set, m, e);
 		if (m)
 			m->seen = 1;
@@ -198,6 +201,7 @@ int scan_step(SCAN *s)
 	l.s = s;
 	l.dir = dir;
 	l.fail = 0;
+	l.first = 1;
 	if (fs_list(dir, one, &l) < 0) {
 		s->unread++;
 		str_copy(s->last_unread, dir, sizeof(s->last_unread));

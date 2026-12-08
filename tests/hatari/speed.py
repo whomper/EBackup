@@ -13,7 +13,9 @@ A backupgate runs here, reached through FAKESTNG as in backup_test.py. The world
 
     speed.py WORK [MACHINE]          (ST:mono by default; Falcon-4:16 the other stock machine)
 
-It prints the table and fails when an action is over its time or the program crashed.
+The times are the guidelines', each action in the class EFTP's rig gives its like: a folder opened or left
+(Return, Backspace) a window drawn whole, ^A a page. It prints the table and fails when an action is over its
+time or the program crashed.
 """
 import os
 import random
@@ -98,11 +100,14 @@ def main():
             print("FAIL  Compare didn't end well: %s" % line)
         r.act("Tab to the files", speed.KEY, lambda: r.key("Tab"))
         r.act("a row down", speed.KEY, lambda: r.key("Down"))
-        r.act("a folder opened (Return)", speed.KEY, lambda: r.key("Return"))
+        r.act("a folder opened (Return)", speed.WINDOW, lambda: r.key("Return"))
         r.act("a row down in the folder", speed.KEY, lambda: r.key("Down"))
-        r.act("^A: all selected", speed.KEY, lambda: r.key("ctrl+a"))
-        r.act("Backspace: up", speed.KEY, lambda: r.key("BackSpace"))
-        r.act("Settings opened", speed.DIALOG, lambda: r.key("ctrl+comma"))
+        r.act("^A: all selected", speed.PAGE, lambda: r.key("ctrl+a"))
+        r.act("Backspace: up", speed.WINDOW, lambda: r.key("BackSpace"))
+        # a dialog covering half the screen or more: 300 ms on an 8 MHz ST, 150 elsewhere (the guidelines' Speed,
+        # as EFTP's rig): Settings and the Backup set dialog
+        big = 300 if r.st else speed.DIALOG
+        r.act("Settings opened", big, lambda: r.key("ctrl+comma"))
         r.act("Settings closed (Undo)", speed.WINDOW, undo)
         r.act("Tab to the sets", speed.KEY, lambda: r.key("Tab"))
         r.act("the next set (Letters)", speed.KEY, lambda: r.key("Down"))
@@ -110,7 +115,7 @@ def main():
         line = wait_jobs(2)
         if not line or " r=0 " not in line or " sent=20 " not in line:
             print("FAIL  the backup didn't end well: %s" % line)
-        r.act("the set's dialog (^I)", speed.DIALOG, lambda: r.key("ctrl+i"))
+        r.act("the set's dialog (^I)", big, lambda: r.key("ctrl+i"))
         r.act("the set's dialog closed (Undo)", speed.WINDOW, undo)
         r.act("About", speed.ABOUT_ST if r.st else speed.DIALOG, lambda: r.menu(40, 28))
         r.act("About closed", speed.WINDOW, lambda: r.key("Return"))
