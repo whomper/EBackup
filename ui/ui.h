@@ -140,6 +140,8 @@ void job_start(short cmd);		/* C_BACKUP, C_COMPARE */
 void job_step(void);			/* the main loop's turn, while running */
 void job_stop(void);			/* stopped, run to its end */
 void job_gateway_line(void);		/* the info line: the Gateway asked (3 s at most) */
+void job_about_line(char *out, int n);	/* "3 sets  ·  412 MB on the Gateway" */
+short job_percent(void);		/* the job running's per cent, -1 none */
 void job_info(void);			/* the info line again, nothing asked */
 void job_at_start(void);		/* the sets due at the start, from now */
 int  job_start_due(void);		/* the next of them started: 1 */
@@ -151,6 +153,7 @@ void restore_start(void);		/* Restore...: what is chosen, its versions, the dial
 int  dlg_settings(void);
 int  dlg_set(BSET *s, int is_new);	/* the Backup set dialog: 1 OK */
 void dlg_about(void);
+void about_ready(void);
 void dlg_shortcuts(void);
 #include "alert.h"
 

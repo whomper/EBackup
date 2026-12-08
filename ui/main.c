@@ -679,6 +679,7 @@ int app_main(void)
 				started = 1;
 				job_gateway_line();
 				job_at_start();
+				about_ready();
 			}
 			job_start_due();
 		}

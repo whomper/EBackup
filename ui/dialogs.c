@@ -4,8 +4,7 @@
  * dialogs.c - EBackup's dialogs, built with common's engines: Settings
  * (settings.c, guidelines 6.1: General, Backup, Gateway, decided 8 Dec
  * 2026), the Backup set dialog (dlgbuild.c, the design's words), Keys...
- * The About box (common's aboutbox.c) comes with EBackup's icon, which the
- * hub draws (8 Dec 2026).
+ * The About box is about.c's.
  */
 #include <string.h>
 #include <stdio.h>
@@ -279,30 +278,4 @@ void dlg_shortcuts(void)
 	dlg_name("Keys");
 	dlg_modal(b.tree, -1, ok);
 	db_free(&b);
-}
-
-/* ---------------- About ---------------- */
-
-/* the family's About box (common/ui/aboutbox.c; "Time travel for your files, on any Atari", decided
-   8 Dec 2026) once EBackup's icon is drawn: until then nothing opens */
-void dlg_about(void)
-{
-}
-
-/* the iconified window: EBackup's icon (common/ui/iconify.c's icon_redraw) once it is drawn; until then
-   its area white */
-void icon_window(GRECT *area)
-{
-	GRECT r;
-	if (main_h <= 0)
-		return;
-	if (area)
-		r = *area;
-	else
-		wind_get(main_h, WF_WORKXYWH, &r.x, &r.y, &r.w, &r.h);
-	graf_mouse(M_OFF, 0);
-	clip_on(&r);
-	fill(&r, 0);
-	clip_off();
-	graf_mouse(M_ON, 0);
 }

@@ -40,7 +40,7 @@ LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/ata
 # and the GEM side; the lists grow with phase 1
 CORE    := manifest scan store xfer restore crc32 http conn inflate tls_none util dirlist futil
 ATARI   := libc tos gem fs_tos dirread plat_tos net_tos sting crash bigbuf
-UI      := main win draw font colours sets files job dialogs versions \
+UI      := main win draw font colours sets files job dialogs versions about \
            text panebar arrowed click iconify offdraw offpage dialog popup mbar aboutbox aboutline alert field \
            clip clipedit dd hebkey tooltip progbar theme help av notify settings dlgbuild filepick fsel bidi \
            cpucheck
@@ -50,6 +50,11 @@ OBJS    := $(OBJDIR)/crt0.o $(OBJDIR)/sting_s.o $(OBJDIR)/crash_s.o $(OBJDIR)/nf
 HDRS    := $(wildcard src/*.h atari/*.h ui/*.h common/src/*.h common/atari/*.h common/atari/include/*.h common/ui/*.h)
 
 all: binary/ebackup.prg
+
+# EBackup's icon for the desktop: icons/, ui/icon*.h and docs/icon*.png from common/icons/EBACKUP.txt (the family's,
+# guideline 5.5; drawn in AERA-Atari, decided 8 Dec 2026), committed; a release carries icons/
+icons:
+	python3 common/tools/appicon.py EBACKUP --rsc icons/EBACKUP.RSC --rscnv icons/EBACKUPN.RSC --icn icons/EBACKUP.ICN --mask icons/EBACKUPM.ICN --headers ui --docs docs
 
 binary/ebackup.prg: $(OBJDIR)/ebackup.elf common/tools/elf2tos.py | binary
 	PRGFLAGS=7 python3 common/tools/elf2tos.py $< $@
@@ -137,4 +142,4 @@ binary $(OBJDIR):
 clean:
 	rm -rf $(OBJDIR) binary dist
 
-.PHONY: all test itest gatetest clean
+.PHONY: all test itest gatetest clean icons

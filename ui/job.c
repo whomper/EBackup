@@ -67,6 +67,24 @@ static void info_line(void)
 	main_info_line(t);
 }
 
+void job_about_line(char *out, int n)
+{
+	char sz[24];
+	size_str(gate_bytes, sz, sizeof(sz));
+	if (gate_ok > 0)
+		snprintf(out, n, "%d set%s  \xF9  %s on the Gateway", nsets, nsets == 1 ? "" : "s", sz);
+	else
+		snprintf(out, n, "%d set%s", nsets, nsets == 1 ? "" : "s");
+}
+
+/* how far the job running has got, for the iconified window */
+static short last_pc = -1;
+
+short job_percent(void)
+{
+	return running ? last_pc : -1;
+}
+
 void job_info(void)
 {
 	info_line();
@@ -291,6 +309,7 @@ static void r_progress(void)
 	char t[120];
 	long done = rjob.bytes_done, all = rjob.bytes_total;
 	short pc = (short)(all <= 0 || done >= all ? PB_FULL : (done >> 6) * PB_FULL / ((all >> 6) + 1));
+	last_pc = (short)((pc * 100) >> 10);
 	snprintf(t, sizeof(t), " Restoring %s: %s  \xF9  %d%%", job_set->name,
 		 rjob.i < rjob.n ? base_name(rjob.it[rjob.i].dest) : "", (pc * 100) >> 10);
 	main_status(t, pc);
