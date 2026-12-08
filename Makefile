@@ -84,10 +84,14 @@ $(OBJDIR)/archbit.prg: tests/atari/archbit.c $(OBJDIR)/crt0.o $(OBJDIR)/nf.o $(O
 		$(OBJDIR)/tos.o $(OBJDIR)/libc.o $(OBJDIR)/nf.o -lgcc
 	python3 common/tools/elf2tos.py $(OBJDIR)/archbit.elf $@
 
-# what make test runs: the 68000 build checked for odd word and long
-# accesses (common's oddaccess.py), then backupgate's tests
-test: binary/ebackup.prg gatetest
-	python3 common/tools/oddaccess.py $(OBJDIR)/ebackup.elf
+# what make test runs: backupgate's tests, and where the cross compiler is
+# here, the 68000 build checked for odd word and long accesses (common's
+# oddaccess.py). It needs no cross compiler (CI's test job has none; its
+# Atari build job builds the program)
+test: gatetest
+	@if command -v $(CC) >/dev/null 2>&1; then \
+	  $(MAKE) --no-print-directory binary/ebackup.prg && python3 common/tools/oddaccess.py $(OBJDIR)/ebackup.elf; \
+	else echo "no $(CC) here: the 68000 checks are the Atari build's"; fi
 
 # backupgate, the Gateway's backup service (gate/; AERA-Gateway takes it
 # with its tools/sync-backup.sh), against gateway/'s aeragate.py
