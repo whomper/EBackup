@@ -72,6 +72,9 @@ def main():
             time.sleep(2)
         return jobs(r)[n - 1] if len(jobs(r)) >= n else None
 
+    # a job's turns: 100 ms on every machine (the guidelines' Speed: "a key or Esc is answered within 100 ms";
+    # the hub, 8 Dec 2026), 50 being a direct action's; common's speed.py still holds a 68030's to 50
+    speed.JOB_030 = speed.JOB_000
     rc = 1
     try:
         r.extra += r.m.network()
