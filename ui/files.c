@@ -40,6 +40,12 @@ static long dir_len, dir_cap;
 static unsigned char *sel;
 static long nsel, cur = -1, anchor = -1;
 
+/* the Ver. column: how many versions on the Gateway hold each path (/v1/counts, sorted by path) */
+static char *cnt_text;
+static const char **cnt_path;
+static short *cnt_n;
+static long ncnt;
+
 static const char *const mark_word[4] = { "Same", "New", "Changed", "Deleted" };	/* the design's */
 
 long files_selected(void)
@@ -164,6 +170,72 @@ done:
 	win_redraw(&w_files, 0);
 }
 
+void files_counts(char *text)
+{
+	long n = 0, i = 0;
+	char *p;
+	free(cnt_text);
+	free(cnt_path);
+	free(cnt_n);
+	cnt_text = text;
+	cnt_path = 0;
+	cnt_n = 0;
+	ncnt = 0;
+	if (!text)
+		return;
+	for (p = text; *p; p++)
+		n += *p == '\n';
+	cnt_path = malloc((n + 1) * sizeof(char *));
+	cnt_n = malloc((n + 1) * sizeof(short));
+	if (!cnt_path || !cnt_n) {
+		files_counts(0);
+		return;
+	}
+	for (p = text; p && *p && i < n;) {
+		char *nl = strchr(p, '\n'), *tab = strchr(p, '\t');
+		if (nl)
+			*nl = 0;
+		if (tab) {
+			cnt_n[i] = (short)atoi(p);
+			cnt_path[i++] = tab + 1;
+		}
+		p = nl ? nl + 1 : 0;
+	}
+	ncnt = i;
+	win_redraw(&w_files, 0);
+}
+
+/* a path's versions on the Gateway, 0 none (bytes compared as unsigned: the Gateway's order) */
+static short versions_of(const char *path)
+{
+	long lo = 0, hi = ncnt - 1;
+	while (lo <= hi) {
+		long mid = (lo + hi) >> 1;
+		int c = strcmp(cnt_path[mid], path);
+		if (!c)
+			return cnt_n[mid];
+		if (c < 0)
+			lo = mid + 1;
+		else
+			hi = mid - 1;
+	}
+	return 0;
+}
+
+long files_picked(const char **paths, long max)
+{
+	long k, n = 0;
+	for (k = 0; sel && k < nrow && n < max; k++)
+		if (sel[k])
+			paths[n++] = row[k].path;
+	return n;
+}
+
+const char *files_here(void)
+{
+	return here;
+}
+
 void files_show(const SCAN *s, const MANIFEST *m)
 {
 	sc = s;
@@ -257,7 +329,14 @@ static void draw(WIN *w, GRECT *clip)
 				text_at(x0 + cz * cw, y, t, (long)strlen(t), 8, fl | TX_LTR);
 				date_text(e->date, t);
 				text_at(x0 + cd * cw, y, t, 8, 8, fl | TX_LTR);
-				text_at(x0 + cv * cw, y, "-", 1, 3, fl | TX_LTR);	/* the versions: with Restore */
+				{
+					short v = versions_of(e->path);	/* the design's Ver.: "-" none yet */
+					if (v)
+						snprintf(t, sizeof(t), "%d", v);
+					else
+						str_copy(t, "-", sizeof(t));
+					text_at(x0 + cv * cw, y, t, (long)strlen(t), 3, fl | TX_LTR);
+				}
 			}
 			text_pen = 1;
 		}

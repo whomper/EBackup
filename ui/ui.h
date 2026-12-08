@@ -15,6 +15,7 @@
 #include "gem.h"
 #include "../src/store.h"
 #include "../src/xfer.h"
+#include "../src/restore.h"
 
 typedef struct { short x, y, w, h; } GRECT;
 
@@ -129,6 +130,9 @@ void files_init(void);
 void files_show(const SCAN *s, const MANIFEST *m);	/* a compare's result; 0, 0 empties it */
 long files_selected(void);		/* compared files selected (Restore takes them) */
 void files_select_all(void);
+long files_picked(const char **paths, long max);	/* the selected rows' paths (a folder's ends in "\\") */
+const char *files_here(void);		/* the folder the pane shows, "C:\\DOCS\\"; "" the top */
+void files_counts(char *text);		/* /v1/counts' answer (taken over): the Ver. column; 0 none */
 
 /* the jobs (job.c): Back up now, Compare, Restore, run a step a turn */
 int  job_can(short cmd);		/* the command can start (no job running, a set chosen...) */
@@ -139,6 +143,9 @@ void job_gateway_line(void);		/* the info line: the Gateway asked (3 s at most) 
 void job_info(void);			/* the info line again, nothing asked */
 void job_at_start(void);		/* the sets due at the start, from now */
 int  job_start_due(void);		/* the next of them started: 1 */
+RESTORE *job_restore_slot(void);	/* the Restore job.c runs, to fill (rs_begin, rs_add) */
+void job_restore(BSET *s, const char *where);	/* run it ("Restored 3 files to WHERE") */
+void restore_start(void);		/* Restore...: what is chosen, its versions, the dialog */
 
 /* dialogs (dialogs.c) */
 int  dlg_settings(void);

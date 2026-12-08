@@ -64,7 +64,7 @@ static int settings_check(SETTINGS *s, void *user)
 	long k = atol(s_keep), p = atol(s_port);
 	(void)user;
 	if (k < 1 || k > 99) {
-		alert(1, "[1][Keep up to 1 to 99 versions.][ OK ]");
+		alert(1, "[1][Keep 1 to 99 versions.][ OK ]");
 		set_show(s, 1);
 		return 0;
 	}
@@ -129,7 +129,7 @@ int dlg_set(BSET *s, int is_new)
 	short o_row[SROWS], o_add, o_remove, o_name, o_hand, o_daily, o_every, o_start, o_ok, o_cancel, i, r, y;
 	short when;
 	(void)is_new;
-	if (db_alloc(&b, 64, 24, 0, 0, 0))
+	if (!db_alloc(&b, 64, 24, 0, 0, 0))
 		return 0;
 	str_copy(f_name, s->name, sizeof(f_name));
 	str_copy(f_leave, s->leaveout, sizeof(f_leave));
@@ -268,7 +268,7 @@ void dlg_shortcuts(void)
 	DLGB b;
 	short i, n = (short)(sizeof(lines) / sizeof(lines[0])), ok;
 	const short W = 60;
-	if (db_alloc(&b, n + 4, 0, 0, 0, 0))
+	if (!db_alloc(&b, n + 4, 4, 0, 0, 0))
 		return;
 	db_begin(&b, W, n + 6);
 	db_band(&b, W, " Keys");

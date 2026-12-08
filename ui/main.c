@@ -336,8 +336,8 @@ static void command(short cmd)
 	case C_QUIT: do_quit(); break;
 	case C_SELALL: files_select_all(); break;
 	case C_BACKUP:
-	case C_COMPARE:
-	case C_RESTORE: job_start(cmd); break;
+	case C_COMPARE: job_start(cmd); break;
+	case C_RESTORE: restore_start(); break;
 	case C_STOP: conn_stop = 1; break;
 	case C_NEWSET: {
 		BSET *s = set_new();

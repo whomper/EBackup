@@ -12,6 +12,10 @@ program says each job's end on the console ("EBACKUP job ...").
   2. ^D: Compare, every file Same.
   3. a file changed (its size) and one added on the host's side of C:, then ^D: 1 changed, 1 new.
   4. ^B: the two sent; the Gateway's second version.
+  5. NOTES.DOC deleted and BUDGET.XLS spoilt on the host's side, ^D, Tab to the files, the deleted NOTES.DOC
+     selected, ^R and Return: the newest version, to its place, asks nothing; NOTES.DOC is back as backed up.
+  6. Tab to the sets, ^R and Return: the whole set; BUDGET.XLS is there, so it asks; Esc cancels: stopped,
+     BUDGET.XLS left as it is.
 A screenshot after each step in WORK/shots. Hatari's emulated C: keeps no archive bit (tests/hatari/archbit.py):
 the date and size find the changes here.
 
@@ -128,6 +132,47 @@ def main():
         check(line and f.get("r") == "0" and f.get("sent") == "2", "^B again: the 2 sent (%s)" % line)
         vs = sorted(v for v in os.listdir(os.path.join(store, "Rig", "Documents")) if v[0] == "2")
         check(len(vs) == 2, "the Gateway keeps 2 versions (%s)" % vs)
+        os.remove(os.path.join(docs, "NOTES.DOC"))
+        with open(os.path.join(docs, "BUDGET.XLS"), "wb") as fh:
+            fh.write(b"spoilt")
+        r.key("ctrl+d")
+        line = wait_job(r, 5)
+        f = fields(line or "")
+        check(line and f.get("deleted") == "1" and f.get("changed") == "1", "^D: 1 deleted, 1 changed (%s)" % line)
+        # the rows: SUB\, BUDGET.XLS, EMPTY.TXT, INVOICE.TXT, NOTES.DOC
+        r.key("Tab")
+        for _ in range(5):
+            r.key("Down")
+            time.sleep(1)
+        r.shot("6-notes-selected")
+        r.key("ctrl+r")
+        time.sleep(15)
+        r.shot("7-versions")
+        r.key("Return")
+        line = wait_job(r, 6)
+        r.shot("8-restored")
+        f = fields(line or "")
+        back = os.path.exists(os.path.join(docs, "NOTES.DOC")) and \
+            open(os.path.join(docs, "NOTES.DOC"), "rb").read() == b"notes " * 200 + b"more"
+        check(line and line.startswith("EBACKUP job restore") and f.get("r") == "0" and f.get("done") == "1" and back,
+              "^R on the deleted NOTES.DOC, Return: back as backed up (%s)" % line)
+
+        r.key("Tab")
+        time.sleep(1)
+        r.key("ctrl+r")
+        time.sleep(15)
+        r.shot("9-set-versions")
+        r.key("Return")
+        time.sleep(15)
+        r.shot("10-asked")
+        r.key("Escape")
+        line = wait_job(r, 7)
+        r.shot("11-cancelled")
+        f = fields(line or "")
+        check(line and f.get("r") == "-1" and f.get("error") == "6" and
+              open(os.path.join(docs, "BUDGET.XLS"), "rb").read() == b"spoilt",
+              "^R on the set asks before BUDGET.XLS; Esc: stopped, it left as it is (%s)" % line)
+
         r.key("ctrl+q")
         time.sleep(5)
         check(not os.path.exists(os.path.join(r.hd, "CRASH.LOG")), "quit with ^Q, no CRASH.LOG")

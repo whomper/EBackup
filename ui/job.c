@@ -5,7 +5,7 @@
  * a step a turn from the event loop, the status line and the family's
  * progress bar as it goes (guidelines 5.9, 6.3), the alerts and the last
  * words when it ends (decided 8 Dec 2026), and the info line's Gateway.
- * Restore comes with its dialog (phase 1, to come).
+ * Restore (restore.c chooses what, and the version) runs here the same way.
  */
 #include <string.h>
 #include <stdio.h>
@@ -18,7 +18,9 @@
 #include "../src/plat.h"
 
 int running;
-static short what;			/* C_BACKUP, C_COMPARE */
+static short what;			/* C_BACKUP, C_COMPARE, C_RESTORE */
+static RESTORE rjob;			/* Restore's */
+static char rwhere[160];		/* where it restores to, for the last words */
 static BACKUP job;			/* the job running, or the last Compare's (the right pane shows it) */
 static short have_job;
 static unsigned long started;
@@ -41,7 +43,7 @@ int job_can(short cmd)
 	case C_SELALL: return files_selected() >= 0 && have_job && !running && job.compare;
 	case C_EDITSET: case C_DELSET: return !running && s;
 	case C_BACKUP: case C_COMPARE: return !running && s && s->nfolder > 0 && opt.gate[0];
-	case C_RESTORE: return 0;		/* with its dialog, to come */
+	case C_RESTORE: return !running && s && opt.gate[0];
 	}
 	return 0;
 }
@@ -51,11 +53,11 @@ static void info_line(void)
 {
 	char t[160], sz[24];
 	if (!opt.gate[0]) {
-		main_info_line(" Gateway: not set");		/* proposed, 8 Dec 2026 */
+		main_info_line(" Gateway: not set");		/* decided 8 Dec 2026 */
 		return;
 	}
 	if (gate_ok == 0) {
-		snprintf(t, sizeof(t), " Gateway: %s, not answering", opt.gate);	/* proposed, 8 Dec 2026 */
+		snprintf(t, sizeof(t), " Gateway: %s, not answering", opt.gate);	/* decided 8 Dec 2026 */
 		main_info_line(t);
 		return;
 	}
@@ -168,7 +170,7 @@ static void progress(void)
 	char t[120];
 	short pc = -1;
 	if (job.state <= XS_SCAN) {
-		/* proposed, 8 Dec 2026 */
+		/* decided 8 Dec 2026 */
 		snprintf(t, sizeof(t), " %s %s: %ld folders", what == C_COMPARE ? "Comparing" : "Looking through",
 			 job_set->name, job.scan.folders);
 	} else if (job.state == XS_SEND && job.scan.send_bytes > 0) {
@@ -191,6 +193,29 @@ static void progress(void)
 	main_status(t, pc);
 }
 
+/* the Ver. column: what each file has on the Gateway (one question after a Compare) */
+static void counts(void)
+{
+	char url[200], err[100];
+	SBUF body;
+	HTTPREQ q;
+	HTTPRESP rs;
+	snprintf(url, sizeof(url), "http://%s:%u/v1/counts", opt.gate, opt.gateport);
+	url_add(url, sizeof(url), "a", opt.atari);
+	url_add(url, sizeof(url), "s", job_set->name);
+	memset(&q, 0, sizeof(q));
+	q.url = url;
+	q.flags = HTTP_ANY;
+	q.timeout_ms = 15000;
+	sb_init(&body);
+	if (http_request(&q, &body, 1L << 20, &rs, err, sizeof(err)) && rs.status == 200)
+		files_counts(sb_steal(&body));
+	else
+		files_counts(0);
+	sb_free(&body);
+	conn_stop = 0;
+}
+
 /* the job's end: the last words (decided 8 Dec 2026), an alert where it failed */
 static void finished(int r)
 {
@@ -200,6 +225,7 @@ static void finished(int r)
 		snprintf(t, sizeof(t), " Compared %s: %ld new, %ld changed, %ld deleted", job_set->name,
 			 job.scan.count[SM_NEW], job.scan.count[SM_CHANGED], job.scan.count[SM_DELETED]);
 		files_show(&job.scan, &job.man);
+		counts();
 	} else if (r == 0) {
 		size_str(job.bytes_sent, sz, sizeof(sz));
 		snprintf(t, sizeof(t), " Backed up %s: %ld files, %s", job_set->name, job.files_sent, sz);
@@ -242,11 +268,99 @@ static void finished(int r)
 	toolbar_redraw();
 }
 
+RESTORE *job_restore_slot(void)
+{
+	return &rjob;
+}
+
+void job_restore(BSET *s, const char *where)
+{
+	job_set = s;
+	what = C_RESTORE;
+	str_copy(rwhere, where, sizeof(rwhere));
+	running = 1;
+	conn_stop = 0;
+	started = pf_ms();
+	menu_update();
+	toolbar_redraw();
+}
+
+/* Restore as it goes: "Restoring Documents: BUDGET.XLS  ·  40%" (proposed, 8 Dec 2026) */
+static void r_progress(void)
+{
+	char t[120];
+	long done = rjob.bytes_done, all = rjob.bytes_total;
+	short pc = (short)(all <= 0 || done >= all ? PB_FULL : (done >> 6) * PB_FULL / ((all >> 6) + 1));
+	snprintf(t, sizeof(t), " Restoring %s: %s  \xF9  %d%%", job_set->name,
+		 rjob.i < rjob.n ? base_name(rjob.it[rjob.i].dest) : "", (pc * 100) >> 10);
+	main_status(t, pc);
+}
+
+static void r_finished(int r)
+{
+	char t[200];
+	running = 0;
+	if (r == 0) {
+		snprintf(t, sizeof(t), " Restored %ld file%s%s%s", rjob.files_done, rjob.files_done == 1 ? "" : "s",
+			 rwhere[0] ? " to " : "", rwhere);
+		if (rjob.files_skipped)	/* proposed, 8 Dec 2026 */
+			snprintf(t + strlen(t), sizeof(t) - strlen(t), "; %ld skipped", rjob.files_skipped);
+	} else if (rjob.error == XE_STOPPED) {
+		snprintf(t, sizeof(t), " Restore of %s stopped; %ld file%s restored", job_set->name, rjob.files_done,
+			 rjob.files_done == 1 ? "" : "s");	/* proposed, 8 Dec 2026 */
+		keys_flush();
+	} else {
+		t[0] = 0;
+	}
+	main_status(t, -1);
+	{
+		char n[260];
+		snprintf(n, sizeof(n), "EBACKUP job restore r=%d error=%d done=%ld skipped=%ld|%s\n", r, rjob.error,
+			 rjob.files_done, rjob.files_skipped, t);
+		nf_debug(n);
+	}
+	if (r < 0) {
+		switch (rjob.error) {
+		case XE_GATE: alert(1, "[3][The Gateway doesn't answer:|is it on?][ OK ]"); break;
+		case XE_MEMORY: alert(1, "[3][Not enough memory for|this set's list of files.][ OK ]"); break;
+		/* proposed, 8 Dec 2026 */
+		case XE_DISK: alert(1, "[3][The Atari's disk refused|to write %s.][ OK ]", base_name(rjob.why)); break;
+		case XE_REFUSED: alert(1, "[3][The Gateway refused the|restore:|%s][ OK ]", rjob.why); break;
+		case XE_ANSWER: alert(1, "[3][A file came back different|from the one backed up:|it was not written.][ OK ]"); break;
+		}
+	}
+	rs_free(&rjob);
+	conn_stop = 0;
+	menu_update();
+	toolbar_redraw();
+}
+
+static void r_step(void)
+{
+	int r = rs_step(&rjob);
+	if (r == 2) {
+		/* "[2][NAME is there already.|Replace it?][ Replace | Skip | Cancel ]", Skip the default (decided 8 Dec 2026) */
+		short a = alert(2, "[2][%s is there already.|Replace it?][ Replace | Skip | Cancel ]",
+				base_name(rjob.it[rjob.i].dest));
+		rs_answer(&rjob, a == 1 ? RA_REPLACE : a == 2 ? RA_SKIP : RA_CANCEL);
+		return;
+	}
+	if (r > 0) {
+		r_progress();
+		return;
+	}
+	r_finished(r);
+}
+
 void job_step(void)
 {
 	int r;
 	if (!running)
 		return;
+	if (what == C_RESTORE) {
+		r_step();
+		return;
+	}
 	r = bk_step(&job);
 	if (r > 0) {
 		progress();

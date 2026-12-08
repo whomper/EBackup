@@ -1330,7 +1330,7 @@ int win_mouse(short mx, short my, short button, short clicks, short kstate)
 
 /* ---------------- tooltips ---------------- */
 
-/* proposed to the owner through the hub, 8 Dec 2026 (guidelines 3.4: a short sentence and the key) */
+/* decided 8 Dec 2026 (guidelines 3.4: a short sentence and the key) */
 static const char *const btip[NBUT] = {
 	"Back up the chosen set now (^B)",
 	"Compare the chosen set with its last backup (^D)",

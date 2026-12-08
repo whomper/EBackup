@@ -40,7 +40,7 @@ LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/ata
 # and the GEM side; the lists grow with phase 1
 CORE    := manifest scan store xfer restore crc32 http conn inflate tls_none util dirlist futil
 ATARI   := libc tos gem fs_tos dirread plat_tos net_tos sting crash bigbuf
-UI      := main win draw font colours sets files job dialogs \
+UI      := main win draw font colours sets files job dialogs versions \
            text panebar arrowed click iconify offdraw offpage dialog popup mbar aboutbox aboutline alert field \
            clip clipedit dd hebkey tooltip progbar theme help av notify settings dlgbuild filepick fsel bidi \
            cpucheck

@@ -153,10 +153,10 @@ int rs_step(RESTORE *r)
 		return r->state = RS_DONE, 0;
 	if (r->state == RS_FAILED)
 		return -1;
-	if (r->state == RS_ASK)
-		return 2;
 	if (conn_stop)
 		return fail(r, XE_STOPPED, 0);
+	if (r->state == RS_ASK)
+		return 2;
 	e = &r->it[r->i];
 	if (r->off == 0) {
 		FSENT now;
