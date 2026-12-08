@@ -142,4 +142,10 @@ binary $(OBJDIR):
 clean:
 	rm -rf $(OBJDIR) binary dist
 
-.PHONY: all test itest gatetest clean icons
+.PHONY: all test itest gatetest clean icons aranym
+
+# the regression gate's row 5 (decided 8 Dec 2026): MiNT + XaAES on a 32-bit screen in ARAnyM (common's rig;
+# apt install aranym): the window, Compare with no Gateway there (its alert), ^Q; shots in build/aranym/shots
+aranym: binary/ebackup.prg
+	python3 common/tests/aranym/run.py build/aranym binary/ebackup.prg --copy tests/aranym/ebackup.inf --wait 40 \
+	  --steps "shot; ctrl d; wait 25; shot; key Return; wait 3; shot; ctrl q; wait 8; shot"
