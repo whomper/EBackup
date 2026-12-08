@@ -132,6 +132,7 @@ void files_init(void);
 void files_show(const SCAN *s, const MANIFEST *m);	/* a compare's result; 0, 0 empties it */
 long files_selected(void);		/* compared files selected (Restore takes them) */
 void files_select_all(void);
+void files_title(const char *name);	/* the pane's new name, drawn at the next turn */
 int  files_pending(void);		/* files_tick has something to draw */
 int  files_tick(void);			/* the emptied pane drawn, a turn after: 1 if it drew */
 long files_picked(const char **paths, long max);	/* the selected rows' paths (a folder's ends in "\\") */

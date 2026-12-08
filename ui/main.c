@@ -376,8 +376,7 @@ static void command(short cmd)
 	case C_HELP: help_key_pressed(); break;
 	case C_KEYS: dlg_shortcuts(); break;
 	}
-	menu_update();
-	toolbar_redraw();
+	menu_update();		/* (the toolbar's buttons from the next turn on: toolbar_pending) */
 }
 
 void ui_command(short cmd)

@@ -158,6 +158,7 @@ static int by_name(const void *a, const void *b)
 /* the folders' pool: every path's length, once a Compare (view() makes rows from it again and again) */
 static long pool_need;
 static short blank_due;			/* the pane emptied, to be drawn at the next turn (files_tick) */
+static char title_due[40];		/* and its new name, "" none */
 /* a Compare's rows (and the Ver. column after it) drawn a few at a time, one piece a turn, from the top: the
    pane whole took an 8 MHz ST some 180 ms, and a job's turns have 100 (the guidelines' Speed, 8 Dec 2026) */
 #define PAINT_ROWS 5
@@ -206,13 +207,25 @@ done:
 		blank_due = 1;	/* emptied: drawn at the next turn, not in the key's (another set chosen) */
 }
 
+void files_title(const char *name)
+{
+	str_copy(title_due, name, sizeof(title_due));
+	blank_due = 1;
+}
+
 int files_pending(void)
 {
-	return blank_due || paint_at >= 0;
+	return blank_due || title_due[0] || paint_at >= 0;
 }
 
 int files_tick(void)
 {
+	if (title_due[0]) {
+		/* the name a turn, the emptied pane the next: the two in one took an 8 MHz ST 65 ms (8 Dec 2026) */
+		win_title(&w_files, title_due);
+		title_due[0] = 0;
+		return 1;
+	}
 	if (blank_due) {
 		blank_due = 0;
 		win_redraw(&w_files, 0);

@@ -11,6 +11,7 @@
 #include <string.h>
 #include <stdio.h>
 #include "ui.h"
+#include "text.h"
 #include "colours.h"
 #include "click.h"
 #include "util.h"
@@ -45,11 +46,31 @@ static void detail(const BSET *s, char *out, int size)
 	}
 }
 
+/* another set chosen in black and white on a 68000: the old set's two rows and the new one's only turned over,
+   their words as they were (sets_choose); drawn again they took an 8 MHz ST 45 ms (8 Dec 2026) */
+static short flip_a = -1, flip_b = -1;	/* the sets whose rows are turned over by the draw under way */
+
 static void draw(WIN *w, GRECT *clip)
 {
 	long i, end;
 	short x0 = win_x0(w), cols = win_cols(w);
 	GRECT r;
+	if (flip_a >= 0 || flip_b >= 0) {
+		win_clip_rows(w, clip, &i, &end);
+		for (; i < (long)nsets * 2 && i < end; i++) {
+			short y = w->work.y + w->head_h + (short)(i - w->top) * ch, p[4];
+			if ((i >> 1) != flip_a && (i >> 1) != flip_b)
+				continue;
+			p[0] = clip->x;
+			p[2] = clip->x + clip->w - 1;
+			p[1] = y > clip->y ? y : clip->y;
+			p[3] = y + ch < clip->y + clip->h ? y + ch - 1 : clip->y + clip->h - 1;
+			if (p[3] >= p[1])
+				scr_xor(vdi_h, p);
+		}
+		text_forget();
+		return;
+	}
 	fill(clip, 0);
 	text_ground = 0;
 	win_clip_rows(w, clip, &i, &end);
@@ -57,20 +78,32 @@ static void draw(WIN *w, GRECT *clip)
 		const BSET *s = sets[i >> 1];
 		short y = w->work.y + w->head_h + (short)(i - w->top) * ch;
 		int lit = (i >> 1) == cur;
+		/* the chosen set's rows in black and white on a 68000: drawn plainly by the CPU, then turned over
+		   (the VDI's white on black took an 8 MHz ST 15 ms a row more, 8 Dec 2026) */
+		int xr = lit && !colour && scr_cpu_wins(), dl = lit && !xr;
 		char t[300];
 		r.x = w->work.x;
 		r.y = y;
 		r.w = w->work.w;
 		r.h = ch;
-		if (lit)
+		if (dl)
 			fill(&r, pen[P_SEL]);
 		if (!(i & 1)) {
-			text_at(x0, y, s->name, (long)strlen(s->name), cols, (lit ? TX_INVERSE : 0) | TX_RIGHT);
+			text_at(x0, y, s->name, (long)strlen(s->name), cols, (dl ? TX_INVERSE : 0) | TX_RIGHT);
 		} else {
 			detail(s, t, sizeof(t));
 			text_pen = lit ? 1 : pen[P_DIM];
-			text_at(x0 + cw, y, t, (long)strlen(t), cols - 1, (lit ? TX_INVERSE : 0) | TX_LTR);
+			text_at(x0 + cw, y, t, (long)strlen(t), cols - 1, (dl ? TX_INVERSE : 0) | TX_LTR);
 			text_pen = 1;
+		}
+		if (xr) {
+			short p[4];
+			p[0] = r.x;
+			p[1] = r.y;
+			p[2] = r.x + r.w - 1;
+			p[3] = r.y + r.h - 1;
+			scr_xor(vdi_h, p);
+			text_forget();
 		}
 	}
 	text_ground = -1;
@@ -86,14 +119,22 @@ void sets_choose(BSET *s)
 		return;
 	cur = k;
 	win_batch(1);
-	win_ensure_visible(&w_sets, (long)cur * 2 + 1);
-	win_ensure_visible(&w_sets, (long)cur * 2);
+	{
+		long top = w_sets.top;
+		win_ensure_visible(&w_sets, (long)cur * 2 + 1);
+		win_ensure_visible(&w_sets, (long)cur * 2);
+		if (old >= 0 && top == w_sets.top && !colour && scr_cpu_wins()) {
+			flip_a = old;	/* (a scroll drew the pane whole: then drawn) */
+			flip_b = cur;
+		}
+	}
 	if (old >= 0)
 		win_redraw_lines(&w_sets, (long)old * 2, 2);
 	win_redraw_lines(&w_sets, (long)cur * 2, 2);
 	files_show(0, 0);
-	win_title(&w_files, s->name);
-	win_batch(0);		/* (the toolbar's buttons from the next turn: main.c, toolbar_pending) */
+	files_title(s->name);	/* the right pane's name with its emptying, at the next turn */
+	win_batch(0);
+	flip_a = flip_b = -1;		/* (the toolbar's buttons from the next turn: main.c, toolbar_pending) */
 	menu_update();
 }
 

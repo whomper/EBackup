@@ -458,15 +458,36 @@ static PANEBAR bar_of(WIN *w)
 	return b;
 }
 
+/* the focus moved in black and white on a 68000: each header turned over, not drawn again (draw_header
+   draws the dark one as the light one turned over, and EBackup's headers have no info): Tab took an 8 MHz ST
+   55 ms for the two (8 Dec 2026) */
+static short hdr_flip;
+
 static void draw_header(WIN *w)
 {
 	GRECT h;
+	if (hdr_flip) {
+		short p[4];
+		p[0] = w->box.x;
+		p[1] = w->box.y;
+		p[2] = w->box.x + w->box.w - 1;
+		p[3] = w->box.y + header_h() - 2;	/* not the line under it */
+		scr_xor(vdi_h, p);
+		text_forget();
+		return;
+	}
+	{
 	short dark = (w == focus), cols = w->box.w / cw - 1;
 	short il = (short)strlen(w->info), tl = (short)strlen(w->title);
+	/* the focused pane's dark header in black and white on a 68000: drawn as a light one, by the CPU's text,
+	   then turned over (its bold white on black by the VDI took an 8 MHz ST some 25 ms, Tab 70, 8 Dec 2026) */
+	short xr = dark && !colour && scr_cpu_wins() && pen[P_HEAD] == 1 && pen[P_PANEL] == 0;
 	h.x = w->box.x;
 	h.y = w->box.y;
 	h.w = w->box.w;
 	h.h = header_h();
+	if (xr)
+		dark = 0;
 	fill(&h, dark ? pen[P_HEAD] : pen[P_PANEL]);
 	if (tl > cols - 2)
 		tl = cols - 2;
@@ -486,12 +507,24 @@ static void draw_header(WIN *w)
 		dark ? pen[P_HEAD] : pen[P_PANEL]);
 	if (il > 0) {
 		short ix = (h.x + w->box.w - (il + 1) * cw) & ~7;
-		if (dark || !colour)
+		if (xr)
+			text_at(ix, h.y + 2, w->info, il, il, TX_LTR);	/* plain: turned over below */
+		else if (dark || !colour)
 			text_at(ix, h.y + 2, w->info, il, il, TX_LTR | (dark ? TX_INVERSE : TX_LIGHT));
 		else
 			text_pen_at(pen[P_DIM], ix, h.y + 2, w->info, il, il, TX_LTR);
 	}
+	if (xr) {
+		short p[4];
+		p[0] = h.x;
+		p[1] = h.y;
+		p[2] = h.x + h.w - 1;
+		p[3] = h.y + h.h - 2;		/* not the line under it, drawn next */
+		scr_xor(vdi_h, p);
+		text_forget();
+	}
 	hline(h.x, h.x + h.w - 1, h.y + h.h - 1);
+	}
 }
 
 static void draw_divider(GRECT *r)
@@ -810,7 +843,7 @@ static void redraw_header(WIN *w)
 	h.y = w->box.y;
 	h.w = w->box.w;
 	h.h = header_h();
-	steady_next = 1;	/* its count and time, again and again */
+	steady_next = !hdr_flip;	/* its count and time, again and again; turned over: on the screen itself */
 	main_redraw(&h);
 }
 
@@ -1007,10 +1040,13 @@ void win_focus(WIN *w)
 		return;
 	focus = w;
 	/* the two headers in one drawing: each on its own paid the AES's share again, 75 ms on an 8 MHz ST */
+	hdr_flip = old && !colour && scr_cpu_wins() && pen[P_HEAD] == 1 && pen[P_PANEL] == 0 && !old->info[0] &&
+		   !w->info[0];
 	win_batch(1);
 	redraw_header(old);
 	redraw_header(w);
 	win_batch(0);
+	hdr_flip = 0;
 }
 
 WIN *win_focused(void)

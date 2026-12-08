@@ -66,7 +66,10 @@ typedef struct {
 	long off;			/* how far into it */
 	unsigned long crc;		/* of what was sent of it */
 	short tries;			/* reads of this file begun (a file that changes: twice) */
-	short have;			/* the piece read and checked: sent at the next step */
+	short have;			/* the piece read and checked, or the list's part made: sent at the next step */
+	char *list;			/* the list's part made (send_list), its length */
+	long list_len;
+	short list_first;		/* that part is the list's first */
 	unsigned char *skip;		/* per file: 1 left out (it kept changing) */
 	long li;			/* the list: the next file to put in it */
 	short rounds;			/* commits asked */

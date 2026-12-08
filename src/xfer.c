@@ -235,23 +235,35 @@ static int send_piece(BACKUP *b, SBUF *ans)
 
 static int send_list(BACKUP *b, SBUF *ans)
 {
-	SBUF l;
 	char q[QUERY];
-	int st, first = b->li == 0;
-	sb_init(&l);
-	while (b->li < b->scan.nf && l.len < LIST_PIECE - 600) {
-		SFILE *f = &b->scan.f[b->li++];
-		if (b->skip[b->li - 1])
-			continue;
-		sb_printf(&l, "%ld\t%u\t%u\t%u\t", f->size, f->date, f->time, f->attr);
-		sb_adds(&l, f->path);
-		sb_addc(&l, '\n');
+	int st, first;
+	if (!b->have) {
+		/* a step to make the part, the next to send it: the two in one took an 8 MHz ST 160 ms (8 Dec 2026) */
+		SBUF l;
+		sb_init(&l);
+		b->list_first = b->li == 0;
+		while (b->li < b->scan.nf && l.len < LIST_PIECE - 600) {
+			SFILE *f = &b->scan.f[b->li++];
+			if (b->skip[b->li - 1])
+				continue;
+			sb_printf(&l, "%ld\t%u\t%u\t%u\t", f->size, f->date, f->time, f->attr);
+			sb_adds(&l, f->path);
+			sb_addc(&l, '\n');
+		}
+		b->list_len = l.len;
+		b->list = l.len ? sb_steal(&l) : 0;
+		sb_free(&l);
+		b->have = 1;
+		return 1;
 	}
+	b->have = 0;
+	first = b->list_first;
 	query(b, q, "list");
 	if (first)
 		url_add(q, QUERY, "first", "1");
-	st = ask(b, q, l.len ? l.s : "", l.len, ans);
-	sb_free(&l);
+	st = ask(b, q, b->list ? b->list : "", b->list_len, ans);
+	free(b->list);
+	b->list = 0;
 	if (st < 0)
 		return -1;
 	if (st != 200)
@@ -381,6 +393,8 @@ void bk_free(BACKUP *b)
 	scan_free(&b->scan);
 	free(b->skip);
 	free(b->buf);
+	free(b->list);
 	b->skip = 0;
 	b->buf = 0;
+	b->list = 0;
 }
