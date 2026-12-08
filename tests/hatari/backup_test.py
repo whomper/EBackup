@@ -88,7 +88,9 @@ def main():
                              "--port", str(port), "--bind", "127.0.0.1", "--reserve", "0"],
                             env=dict(os.environ, PYTHONPATH=os.path.join(ROOT, "gateway")),
                             stderr=open(os.path.join(tempfile.gettempdir(), "ebackup-rig-gate.log"), "w"))
-    r = speed.Rig(os.path.join(work, machine.replace(":", "-")), machine, display=":95")
+    nvdi = os.environ.get("AERA_WITH_NVDI") == "1"	# the reference Falcon runs NVDI
+    r = speed.Rig(os.path.join(work, machine.replace(":", "-") + ("-nvdi" if nvdi else "")), machine, nvdi=nvdi,
+                  display=":95")
     try:
         r.extra += r.m.network()
         r.put(os.path.join(ROOT, "binary", "ebackup.prg"), "EBACKUP")

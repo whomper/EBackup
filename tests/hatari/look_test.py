@@ -45,10 +45,10 @@ def check(ok, what):
 def main():
     work = os.path.abspath(sys.argv[1])
     machine = sys.argv[2] if len(sys.argv) > 2 else "ST:mono"
-    d = os.path.join(work, machine.replace(":", "-"))
+    d = os.path.join(work, machine.replace(":", "-") + ("-nvdi" if os.environ.get("AERA_WITH_NVDI") == "1" else ""))
     os.makedirs(d, exist_ok=True)
     fifo = os.path.join(d, "cmd.fifo")
-    r = speed.Rig(d, machine, display=":96", extra=["--cmd-fifo", fifo])
+    r = speed.Rig(d, machine, nvdi=os.environ.get("AERA_WITH_NVDI") == "1", display=":96", extra=["--cmd-fifo", fifo])
 
     def undo():
         """Undo: Cancel (3.5; Esc empties a field, as GEM's form_do does)"""

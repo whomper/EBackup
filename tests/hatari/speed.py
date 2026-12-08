@@ -58,11 +58,11 @@ def main():
                              "--port", str(port), "--bind", "127.0.0.1", "--reserve", "0"],
                             env=dict(os.environ, PYTHONPATH=os.path.join(ROOT, "gateway")),
                             stderr=subprocess.DEVNULL)
-    d = os.path.join(work, machine.replace(":", "-"))
+    d = os.path.join(work, machine.replace(":", "-") + ("-nvdi" if os.environ.get("AERA_WITH_NVDI") == "1" else ""))
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
     fifo = os.path.join(d, "cmd.fifo")
-    r = speed.Rig(d, machine, display=":97", extra=["--cmd-fifo", fifo])
+    r = speed.Rig(d, machine, nvdi=os.environ.get("AERA_WITH_NVDI") == "1", display=":97", extra=["--cmd-fifo", fifo])
 
     def undo():
         with open(fifo, "w") as f:
