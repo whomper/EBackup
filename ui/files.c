@@ -21,6 +21,7 @@
 #include "click.h"
 #include "util.h"
 #include "text.h"
+#include "bidi.h"
 
 typedef struct {
 	const char *name;		/* the last part of its path (in the walk's or the manifest's text) */
@@ -362,7 +363,8 @@ static void draw(WIN *w, GRECT *clip)
 {
 	long i, end;
 	short x0 = win_x0(w), cols = win_cols(w);
-	short cn = 0, cs = cols - 32, cz = cols - 22, cd = cols - 14, cv = cols - 4;
+	/* State 10 wide, Size 10 ("385 bytes" and a space before the date), Date 10, Ver. the last 4 */
+	short cn = 0, cs = cols - 34, cz = cols - 24, cd = cols - 14, cv = cols - 4;
 	GRECT r;
 	if (flip) {
 		/* only the rows that came on, turned over (files_select_all) */
@@ -384,7 +386,7 @@ static void draw(WIN *w, GRECT *clip)
 	}
 	fill(clip, 0);
 	text_ground = 0;
-	if (cs < 12) {		/* narrow: the name and the state */
+	if (cs < 10) {		/* narrow: the name and the state */
 		cs = cols - 9;
 		cz = cd = cv = -1;
 	}
@@ -409,7 +411,7 @@ static void draw(WIN *w, GRECT *clip)
 		   by the CPU (scr_xor): the VDI's white text on black took an 8 MHz ST 12 ms more a row (a pane all
 		   selected, ^A: 265 ms, 8 Dec 2026) */
 		int xr = lit && !colour && scr_cpu_wins();
-		int dl = lit && !xr;
+		int dl = lit && !xr, merge = 0;
 		short fl = dl ? TX_INVERSE : 0;
 		char t[40];
 		r.x = w->work.x;
@@ -434,7 +436,11 @@ static void draw(WIN *w, GRECT *clip)
 					str_copy(t, "Same", sizeof(t));
 			} else {
 				draw_file(x0, y, dl);
-				text_at(x0 + 3 * cw, y, e->name, n, cs - 4, fl | TX_RIGHT);
+				/* a selected row drawn by the VDI (colour): its name and columns one text where the name reads
+				   left to right (^A on a stock Falcon, 16 such rows: 155 ms, 8 Dec 2026) */
+				merge = dl && cz >= 0 && n < cs - 4 && !bidi_has_rtl(e->name, (short)n);
+				if (!merge)
+					text_at(x0 + 3 * cw, y, e->name, n, cs - 4, fl | TX_RIGHT);
 				str_copy(t, mark_word[e->mark], sizeof(t));
 			}
 			text_pen = dl ? 1 : e->mark == SM_SAME || (e->mark < 0 && !e->changed) ? pen[P_DIM] : 1;
@@ -464,7 +470,21 @@ static void draw(WIN *w, GRECT *clip)
 					if (v)
 						line[at++] = (char)('0' + v % 10);
 				}
-				text_at(x0 + cs * cw, y, line, at < n ? at : n, cols - cs, fl | TX_LTR);
+				if (merge) {
+					char all[128];
+					short k = (short)(cs - 3), m = (short)(at < n ? at : n);
+					if (k + m <= (short)sizeof(all)) {
+						memset(all, ' ', k);
+						memcpy(all, e->name, strlen(e->name));
+						memcpy(all + k, line, m);
+						text_at(x0 + 3 * cw, y, all, k + m, cols - 3, fl | TX_LTR);
+					} else {
+						text_at(x0 + 3 * cw, y, e->name, (long)strlen(e->name), cs - 4, fl | TX_RIGHT);
+						text_at(x0 + cs * cw, y, line, m, cols - cs, fl | TX_LTR);
+					}
+				} else {
+					text_at(x0 + cs * cw, y, line, at < n ? at : n, cols - cs, fl | TX_LTR);
+				}
 			} else {
 				text_at(x0 + cs * cw, y, t, (long)strlen(t), cols - cs, fl | TX_LTR);
 			}
@@ -559,10 +579,25 @@ void files_select_all(void)
 			win_redraw_lines(&w_files, cur + first_row(), 1);
 		return;
 	}
-	for (k = 0; k < nrow; k++)
-		sel[k] = 1;
+	/* elsewhere the rows that come on drawn again, those already selected left as they are */
+	{
+		long run = -1;
+		win_batch(1);
+		for (k = 0; k <= nrow; k++) {
+			int on = k < nrow && !sel[k];
+			if (on && run < 0)
+				run = k;
+			if (!on && run >= 0) {
+				long a;
+				for (a = run; a < k; a++)
+					sel[a] = 1;
+				win_redraw_lines(&w_files, run + first_row(), k - run);
+				run = -1;
+			}
+		}
+		win_batch(0);
+	}
 	nsel = nrow;
-	win_redraw(&w_files, 0);
 }
 
 static void click(WIN *w, short mx, short my, short clicks, short kstate)
