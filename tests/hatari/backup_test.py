@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 AERA | Erez Yaary
+"""EBACKUP.PRG backs up, compares and backs up again, through a real backupgate on this computer.
+
+backupgate (gate/backupgate.py) runs here on a free port over a store of its own; the Atari reaches it through
+FAKESTNG and its serial bridge (common/tools/fakesting: machines.py's network()), at 127.0.0.1. C:\\DOCS holds a
+few files, a folder and one left out (*.BAK); EBACKUP.INF names the set and the Gateway, with NATFEATS=1 so the
+program says each job's end on the console ("EBACKUP job ...").
+
+  1. ^B: the first backup, every file New and sent; on the Gateway its version with each file, byte for byte.
+  2. ^D: Compare, every file Same.
+  3. a file changed (its size) and one added on the host's side of C:, then ^D: 1 changed, 1 new.
+  4. ^B: the two sent; the Gateway's second version.
+A screenshot after each step in WORK/shots. Hatari's emulated C: keeps no archive bit (tests/hatari/archbit.py):
+the date and size find the changes here.
+
+    backup_test.py WORK [MACHINE]          (ST by default: TOS 1.04, 8 MHz)
+"""
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, os.path.join(ROOT, "common", "tests", "speed"))
+sys.path.insert(0, os.path.join(ROOT, "common", "tools"))
+import speed  # noqa: E402
+
+failed = 0
+
+
+def check(ok, what):
+    global failed
+    print("%s %s" % ("ok  " if ok else "FAIL", what), flush=True)
+    failed += not ok
+
+
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+def wait_job(r, n, timeout=300):
+    """the n-th "EBACKUP job" line on the console (1-based), or None"""
+    t_end = time.time() + timeout
+    while time.time() < t_end:
+        lines = [l for l in r.console().splitlines() if l.startswith("EBACKUP job ")]
+        if len(lines) >= n:
+            return lines[n - 1]
+        time.sleep(2)
+    return None
+
+
+def fields(line):
+    head = line.split("|", 1)[0].split()
+    return {k: v for k, v in (x.split("=", 1) for x in head if "=" in x)}
+
+
+def main():
+    work = os.path.abspath(sys.argv[1])
+    machine = sys.argv[2] if len(sys.argv) > 2 else "ST"
+    store = tempfile.mkdtemp(prefix="ebackup-rig-")
+    port = free_port()
+    gate = subprocess.Popen([sys.executable, os.path.join(ROOT, "gate", "backupgate.py"), "--store", store,
+                             "--port", str(port), "--bind", "127.0.0.1", "--reserve", "0"],
+                            env=dict(os.environ, PYTHONPATH=os.path.join(ROOT, "gateway")),
+                            stderr=open(os.path.join(tempfile.gettempdir(), "ebackup-rig-gate.log"), "w"))
+    r = speed.Rig(os.path.join(work, machine.replace(":", "-")), machine, display=":95")
+    try:
+        r.extra += r.m.network()
+        r.put(os.path.join(ROOT, "binary", "ebackup.prg"), "EBACKUP")
+        r.write("EBACKUP.INF", "[OPTIONS]\nATARI=Rig\nGATE=127.0.0.1\nGATEPORT=%d\nNATFEATS=1\n"
+                               "[SET]\nNAME=Documents\nFOLDER=C:\\DOCS\nLEAVEOUT=*.BAK\nWHEN=hand\n" % port)
+        docs = os.path.join(r.hd, "DOCS")
+        os.makedirs(os.path.join(docs, "SUB"))
+        data = {"BUDGET.XLS": os.urandom(40000), "NOTES.DOC": b"notes " * 200, "EMPTY.TXT": b"",
+                os.path.join("SUB", "LETTER.TXT"): b"Dear ST,\r\n" * 50, "OLD.BAK": b"left out"}
+        for n, d in data.items():
+            with open(os.path.join(docs, n), "wb") as f:
+                f.write(d)
+        r.start("C:\\EBACKUP\\EBACKUP.PRG", ready="", boot=120)
+        time.sleep(20)          # the start and the first quiet turn's question to the Gateway
+        what = r.describe()
+        r.shot("1-started")
+
+        r.key("ctrl+b")
+        line = wait_job(r, 1)
+        r.shot("2-backed-up")
+        f = fields(line or "")
+        check(line and f.get("r") == "0" and f.get("sent") == "4" and f.get("new") == "4",
+              "%s: ^B, the first backup: 4 files sent (%s)" % (what, line))
+        vs = sorted(v for v in os.listdir(os.path.join(store, "Rig", "Documents")) if v[0] == "2") \
+            if os.path.isdir(os.path.join(store, "Rig", "Documents")) else []
+        same = vs and all(open(os.path.join(store, "Rig", "Documents", vs[0], "C", "DOCS", n), "rb").read() == d
+                          for n, d in data.items() if not n.endswith(".BAK"))
+        check(len(vs) == 1 and same, "the Gateway's version holds each file byte for byte, not OLD.BAK (%s)" % vs)
+
+        r.key("ctrl+d")
+        line = wait_job(r, 2)
+        r.shot("3-compared")
+        f = fields(line or "")
+        check(line and f.get("r") == "0" and f.get("same") == "4" and f.get("new") == "0" and f.get("changed") == "0",
+              "^D, Compare: every file Same (%s)" % line)
+
+        with open(os.path.join(docs, "NOTES.DOC"), "ab") as fh:
+            fh.write(b"more")
+        with open(os.path.join(docs, "INVOICE.TXT"), "wb") as fh:
+            fh.write(b"invoice")
+        r.key("ctrl+d")
+        line = wait_job(r, 3)
+        r.shot("4-compared-again")
+        f = fields(line or "")
+        check(line and f.get("changed") == "1" and f.get("new") == "1",
+              "a change and a new file: Compare says 1 changed, 1 new (%s)" % line)
+
+        r.key("ctrl+b")
+        line = wait_job(r, 4)
+        r.shot("5-backed-up-again")
+        f = fields(line or "")
+        check(line and f.get("r") == "0" and f.get("sent") == "2", "^B again: the 2 sent (%s)" % line)
+        vs = sorted(v for v in os.listdir(os.path.join(store, "Rig", "Documents")) if v[0] == "2")
+        check(len(vs) == 2, "the Gateway keeps 2 versions (%s)" % vs)
+        r.key("ctrl+q")
+        time.sleep(5)
+        check(not os.path.exists(os.path.join(r.hd, "CRASH.LOG")), "quit with ^Q, no CRASH.LOG")
+    finally:
+        r.stop()
+        r.m.stop()
+        gate.terminate()
+        shutil.rmtree(store, ignore_errors=True)
+    print("all passed" if not failed else "%d failed" % failed)
+    sys.exit(1 if failed else 0)
+
+
+main()

@@ -144,8 +144,11 @@ static void set_opt(const char *k, const char *v)
 		opt.sysfsel = inum(v, 0, 1, 0);
 	else if (!strcmp(k, "gate"))
 		str_copy(opt.gate, v, sizeof(opt.gate));
-	else if (!strcmp(k, "gateport"))
-		opt.gateport = (unsigned short)inum(v, 1, 32767, 8980);
+	else if (!strcmp(k, "gateport")) {
+		/* 1 to 65535: past a short's range, so not inum */
+		long n = strtol(v, (char **)&v, 10);
+		opt.gateport = (unsigned short)(n >= 1 && n <= 65535 && !*v ? n : 8980);
+	}
 	else if (!strcmp(k, "log"))
 		opt.log = inum(v, 0, 1, 0);
 	else if (!strcmp(k, "natfeats"))

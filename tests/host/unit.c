@@ -285,11 +285,12 @@ static void test_store(void)
 	/* keys in any case, notes and unknown keys ignored, numbers out of range: the default */
 	{
 		FILE *f = fopen(inf, "wb");
-		fputs("; a note\r\n[OPTIONS]\r\nkeep=500\r\nAtari=Mega STE\r\nWHATEVER=1\r\nNATFEATS=1\r\n"
+		fputs("; a note\r\n[OPTIONS]\r\nkeep=500\r\nAtari=Mega STE\r\nGATEPORT=43451\r\nWHATEVER=1\r\nNATFEATS=1\r\n"
 		      "[SET]\r\nname=A\r\nfolder=C:\\X\r\nwhen=nonsense\r\n", f);
 		fclose(f);
 	}
 	store_init(inf, "ST");
+	CHECK(opt.gateport == 43451);		/* past a short's range: kept (a port up to 65535) */
 	CHECK(opt.keep == 5 && !strcmp(opt.atari, "Mega STE") && opt.natfeats == 1 && nsets == 1 &&
 	      sets[0]->when == W_HAND && !strcmp(sets[0]->folder[0], "C:\\X"));
 	CHECK(store_save() == 0);			/* read, nothing changed: the file as it was */

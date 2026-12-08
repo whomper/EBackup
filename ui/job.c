@@ -213,6 +213,15 @@ static void finished(int r)
 		t[0] = 0;
 	}
 	main_status(t, -1);
+	{
+		/* for the rigs (NATFEATS=1 alone, guidelines 6.5): how it ended */
+		char n[200];
+		snprintf(n, sizeof(n), "EBACKUP job %s r=%d error=%d sent=%ld left=%ld new=%ld changed=%ld same=%ld deleted=%ld|%s\n",
+			 what == C_COMPARE ? "compare" : "backup", r, job.error, job.files_sent, job.files_left_out,
+			 job.scan.count[SM_NEW], job.scan.count[SM_CHANGED], job.scan.count[SM_SAME],
+			 job.scan.count[SM_DELETED], t);
+		nf_debug(n);
+	}
 	if (r < 0) {
 		switch (job.error) {
 		case XE_GATE: alert(1, "[3][The Gateway doesn't answer:|is it on?][ OK ]"); break;
