@@ -1,0 +1,153 @@
+# Notes for working on EBackup
+
+EBackup is one of the AERA Atari apps (ECal, EContact, EMail, EFTP, EHypView, ClaudeST, EWeb, EPDF, EPlay,
+EUpdate, EVideo and the rest). They are meant to look and behave as one family.
+
+## For every AERA app
+
+These come from AERA-Atari's repo template and are the same in every app's CLAUDE.md.
+
+- **Follow the AERA Atari app guidelines** ([ATARI-APP-GUIDELINES.md](https://github.com/whomper/AERA-Atari/blob/main/standards/ATARI-APP-GUIDELINES.md)). Pay most
+  attention to:
+  - About box
+  - family shortcuts
+  - PRG/ACC rules
+  - context menus
+  - VA_START, help, alerts
+  - INF location
+
+  When a change touches one of these, do it the guideline's way, even if the old code here did it
+  differently.
+- **Never build a window, dialog or menu from the guidelines' words alone** (decided 9 Nov 2026): open the
+  family's real one in Hatari and copy its code (guidelines 5.6). A mock-up for the owner is a Hatari shot of the
+  real thing changed, never a drawing.
+- **Speed is set by the stock machines** (decided 26 Oct 2026; the guidelines' "Speed"): an 8 MHz ST
+  and a stock Falcon (`ST`, `ST-1`, `Falcon-4`), not an accelerated one. Design and code for them: draw only
+  what changed, keep the 68000's slow operations out of inner loops, do work once. A change to
+  drawing, a loop over the data or the start gives its `AESGAP` stretches on `ST` and `Falcon-4`,
+  before and after, in its commit message. A GEM release passes the speed rig within the
+  guidelines' times.
+- **A new capability goes to the hub first** (decided 5 Nov 2026; guidelines 1.2): before building anything the family might share (a keyboard, a dialog, a format, a protocol, a helper, a setting), ask the hub whether `common/` has it or should get it. Never write your own copy.
+- **Shared code lives in [AERA-Atari](https://github.com/whomper/AERA-Atari).** Files under `common/` come from it. Change them
+  there, not here, and pull them in with `tools/sync-common.sh`. A fix made only in this repo will drift
+  again.
+- **Build and test before every push:** `make` with no warnings and `make test`, plus this repo's
+  own checks (below): `make itest` when network code changed, the Hatari rigs in `tests/hatari/` when
+  the GEM side changed.
+- **Versions and releases:** `VERSION` changes only in a release commit. A release: `tools/bump.py`,
+  commit, push, then run the Release workflow on `main` with the notes (or push a tag `vX.Y` made with
+  `git tag -a`); it tests, builds, tags vX.Y and publishes each file and the zip as a GitHub Release.
+  A build must leave every tracked file unchanged and shows the version in `VERSION` as it is (there is
+  no `-dev` label). Don't
+  commit built programs, help files or certificates (`binary/`, `dist/`). Never reuse a number.
+- **Only formal releases leave the build machine.** The owner gets vX.Y releases made by the Release workflow from
+  `main`, nothing else: no test builds, no CI artifacts, no builds from a branch.
+  Work lands on `main`; to try a fix on real hardware, release it. If a release doesn't work, fix
+  forward: a new release with the next number, before any other work; never a rollback (decided 7 Nov 2026).
+- **Fewer releases, each carrying more** (decided 26 Nov 2026; guidelines 1.2): no release for every single
+  fix or feature. Changes gather on `main` and go out together when a body of work is complete, as one
+  candidate through the gate and the hub's family check. Only a data-loss, security or crash fault goes
+  out on its own at once, with only that fix. Nothing known is left in a queue behind a release: a
+  candidate takes every known fault and pending item this session can finish within a few days, and its
+  message to the hub lists what was left out and why (the hub checks that list before its go).
+- **Releases go out without asking the owner** (decided 23 Oct 2026; guidelines 1.2). Release when
+  a body of work on `main` is ready:
+  - this repo's checks pass;
+  - the rigs this file asks for pass (on EmuTOS where the session has nothing else).
+
+  Then give the owner the link in one line, with anything the owner has to do, and send the hub the link. The
+  hub's checks (real TOS and NVDI, the configurations of AERA-Atari's standards/TEST-MATRIX.md) follow
+  the release; a fault they find is fixed forward by a new release that comes before any other work.
+  The owner's decisions still go to the owner first.
+- **Who decides what** (decided 31 Oct 2026; the guidelines' "Who decides what"). The owner's part, put
+  to the owner before the work as a decision with a short context:
+  - new programs and ideas, their core capabilities, and how they work with the other programs;
+  - the user experience: the look, the layout, the way through a task, the words, the icons, the
+    defaults;
+  - phases: work stays inside the approved phase; at its end, one phase report (what it set out
+    to do, what was done with the release links, what is left, the next phase as a proposal), and
+    the next phase starts when the owner says so;
+  - priorities and conflicts between programs or sessions (through the hub, with its options and
+    recommendation);
+  - packages on the Pi and ports.
+
+  How it is made is the team's, without asking: code, structure, shared code, tests, measurements,
+  fixes, docs and releases inside an approved phase.
+- **Only the hub tests interdependency and the family** (decided 8 Nov 2026). An app's own tests run the
+  app alone: no other AERA program or accessory loaded, started or fetched for it (`getrelease.py`,
+  `machines.py accs()` and `acc_all.py` stop outside AERA-Atari). What it does with another program is
+  tested against a stand-in this repo owns; the real programs together are the hub's family checks.
+  The app does test its own gateway code, from its `gateway/` copy (guidelines 1.2).
+- **Every new source file starts with the SPDX line and copyright** (see any `.c` file); a generator
+  writes them into the files it makes.
+- **The name** reads "AERA | Erez Yaary" wherever it is given: copyright lines
+  (`Copyright (C) 2026 AERA | Erez Yaary`), the About box, the help file's `@author`, the docs, and as
+  the author of every commit: `git commit --author="AERA | Erez Yaary <yaary@me.com>"`, with Claude as
+  the signing committer, so GitHub shows the commits as Verified (AERA-Atari,
+  `standards/GITHUB-IDENTITY.md`).
+- **The owner is not named as the one who asked or decided** anywhere on GitHub: release notes,
+  commit messages, comments, docs, code comments, this file. Write "decided 22 Nov 2026" or what the
+  program does and why, never "the owner asked" or "the owner, <date>" (AERA-Atari, `standards/GITHUB-IDENTITY.md`).
+  The author and copyright lines keep "AERA | Erez Yaary". Old text is cleaned when next touched.
+- **Never commit:**
+  - real addresses from the owner's network: use `192.168.1.x`, `PI_IP`, `ATARI_IP`
+  - passwords, session keys, `.KEY` / `.INF` files from a test run
+  - photos that still carry EXIF/GPS data
+  - anything the owner provides: the owner's files, logs, screenshots, share links or file IDs, measurements
+    of the owner's machines, and no quote of the owner's words (`standards/GITHUB-IDENTITY.md`, Commits: a reported fault
+    becomes a case made from scratch; a decision is written as "decided <date>" and what it is)
+- **README:** keep the section order from the template (Highlights, Getting started, How it reaches the
+  servers, Building, Source, Tests, Licence, family footer). Use British English.
+
+## EBackup
+
+Folders and files of every Atari backed up to the Gateway's storage (decided 8 Dec 2026; guidelines section 8;
+the approved design: https://claude.ai/artifact/Da2r1FbNvMtmKdzpNeAvpj, every recommendation in it approved).
+
+- **Talking with the owner:** no progress or in-between messages; write only when there is a decision, with a
+  short context. Messages to the hub (the AERA Orchestrator) are complete, with the evidence. Anything new a user
+  sees (a word, a dialog, a default not in the design) goes to the owner through the hub first; the words and
+  looks of the design's mock-ups are approved as they are.
+- **What it does** (decided 8 Dec 2026):
+  - backup sets: folders, things to leave out (`*.BAK *.TMP`), and when: by hand, daily at, every N hours, at start;
+  - a file is copied when its archive bit is set, or its date or size differs from the last backup; the bit is
+    cleared only once the Gateway has the file safe;
+  - up to N versions on the Gateway (Settings, 5 by default), unchanged files shared between versions (hard-link
+    snapshots); a file deleted on the Atari stays on the Gateway until its versions expire;
+  - Compare marks each file and folder New, Changed, Deleted or Same; Restore takes a file, a folder, a set or
+    an older version, to its place or to a folder, and asks before overwriting;
+  - every Atari: ST (1 MB too), STE, TT, Falcon, MiNT/MagiC, and the FireBee in its own package. The 8-bit
+    machines later, if wanted.
+- **Program and accessory, option B** (as EMail and EMail check): EBACKUP.PRG does everything; a small
+  EBACKUP.ACC (Desk entry `"  E-Backup"`) runs the schedule and the backups and shows the last and next backup,
+  with Back up now, Stop and Open EBackup. One EBACKUP.INF, one backup at a time (common's twin hand-over). No
+  accessory on 1 MB (guidelines 2.1): there the program backs up while open and at start. Where the system
+  multitasks (MiNT with XaAES or N.AES, MagiC) the accessory runs the backup in parallel with everything else, the
+  program included, and the program hands it the work rather than holding the window; on plain TOS it runs in
+  short steps between other programs' events.
+- **Phases.** Phase 1 (approved 8 Dec 2026): the program and backupgate: backup sets, Back up now, Compare,
+  Restore with versions, Settings (Backup, Gateway, General), the family's About box, help, keys, menus and
+  progress bar. Phase 2 (the accessory, the schedule, the parallel run under MiNT/MagiC) starts when the owner
+  says so; phase 1 is shaped to fit it:
+  - the backup engine (`src/`) is a core in steps (`bgwork`), with no file open across an event call and its
+    memory its own, so the accessory takes it as it is;
+  - the engine has no GEM in it: it is built for this computer too and tested there (`make test`).
+- **backupgate** (the Gateway's `backup` service, port 8980, standard Python only): its code is EBackup's, in
+  `gate/backupgate.py` with `gate/test_backupgate.py` (`make gatetest`), against `gateway/`'s aeragate.py
+  (read-only, `tools/sync-gateway.sh`). AERA-Gateway's session integrates and releases it, taking it with its
+  `tools/sync-backup.sh` from a named commit here (as EUpdate's updategate and EVideo's videogate); never edited
+  there. Its storage is a folder named at install (the SD card by default, a USB disk if given). It keeps each
+  set's file list (size, date, checksum), so Compare is one answer, and serves restores. Its log names who backed
+  up, never what. An EBackup release that needs a gateway change names that Gateway release and goes after it.
+- **The archive bit** (measured 8 Dec 2026, `tests/hatari/archbit`, a real FAT floppy in A:): TOS 1.04, 1.62,
+  3.06 and 4.04 set FA_ARCHIVE (0x20) when a file is created and when an existing file is written (Fopen 1 or 2
+  and Fwrite), not on a read nor an open with no write; a rename leaves it as it was; Fdatime sets it on 1.04,
+  1.62 and 3.06, not on 4.04. EmuTOS 1.4 does not set it when a file opened write-only (Fopen mode 1) is written.
+  Hatari's emulated GEMDOS drive (C:) keeps no archive bit at all: rigs that test the bit use a FAT image. The
+  date and size check makes EBackup right in every case.
+- **Before pushing:** `make` with no warnings, `make test` (the engine on this computer, backupgate's tests).
+  When the GEM side changes, the Hatari rigs in `tests/hatari/`.
+- **A release** carries, in lowercase (guidelines 6.6), `ebackup.prg`, `ebackup.hyp`, `ebackup.ref` and the
+  icons in `ebackup-x.y.zip`; `ebackup-x.y-firebee.zip` the same names, the program built for the ColdFire by
+  `common/tools/mkfirebee.py`. No `tls.ovl`, `tls060.ovl` or certificates: EBackup makes no TLS connection (the
+  Gateway is on the home network). Phase 2 adds `ebackup.acc` to both.

@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 AERA | Erez Yaary
+# EBackup - backs up the folders and files of any Atari to the Gateway.
+#
+#   make            binary/ebackup.prg, for every ST, STE, TT and Falcon, and
+#                   binary/firebee/ebackup.prg, the FireBee's (a stock m68k ELF
+#                   cross compiler: apt install gcc-m68k-linux-gnu; no MiNTLib,
+#                   common/tools/elf2tos.py writes the TOS header)
+#   make test       the backup engine built for this computer and its tests,
+#                   then backupgate's (gatetest)
+#   make gatetest   backupgate's tests (gate/), on gateway/'s aeragate.py
+#   make help       binary/ebackup.hyp from docs/GUIDE.md (needs hcp:
+#                   common/tools/build-hcp.sh builds it)
+#   make dist       a release's two zips in dist/
+#
+# binary/ and dist/ are what make builds, never committed. The code EBackup
+# shares with the other AERA programs is in common/, a git subtree of
+# github.com/whomper/AERA-Atari: change it there, then tools/sync-common.sh.
+# gateway/ is AERA-Gateway's, read-only (tools/sync-gateway.sh).
+
+CROSS   ?= m68k-linux-gnu-
+CC      := $(CROSS)gcc
+GCCINC  := $(shell $(CC) -print-file-name=include 2>/dev/null)
+CFLAGS  := -m68000 -Os -fomit-frame-pointer -ffreestanding -fno-builtin \
+           -fno-pic -fno-pie -fno-tree-loop-distribute-patterns -fno-store-merging -fdisable-tree-bswap \
+           -fno-asynchronous-unwind-tables -Wall -Wno-pointer-sign \
+           -nostdinc -isystem $(GCCINC) -Icommon/atari/include \
+           -Isrc -Icommon/src -Icommon/atari -Iui -Icommon/ui
+# each function and variable in a section of its own, and the link leaves
+# out those nothing uses (guidelines, the 68000 machines)
+CFLAGS  += -ffunction-sections -fdata-sections $(APPCF)
+LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/atari/link.ld \
+           -Wl,--build-id=none -Wl,-z,noexecstack -Wl,--no-warn-rwx-segments -Wl,--gc-sections
+
+# the engine (src/, no GEM: also built for this computer), the Atari runtime
+# and the GEM side; the lists grow with phase 1
+CORE    :=
+ATARI   := libc tos gem
+UI      := main cpucheck
+
+OBJDIR  := build
+OBJS    := $(OBJDIR)/crt0.o $(OBJDIR)/nf.o $(addprefix $(OBJDIR)/,$(addsuffix .o,$(CORE) $(ATARI) $(UI)))
+HDRS    := $(wildcard src/*.h ui/*.h common/src/*.h common/atari/*.h common/atari/include/*.h common/ui/*.h)
+
+all: binary/ebackup.prg
+
+binary/ebackup.prg: $(OBJDIR)/ebackup.elf common/tools/elf2tos.py | binary
+	PRGFLAGS=7 python3 common/tools/elf2tos.py $< $@
+
+# the version: VERSION holds the last release (major.minor) and the build
+# never writes it; tools/bump.py starts a release
+VERSION_STR := $(shell cat VERSION)
+$(OBJDIR)/version.c: FORCE | $(OBJDIR)
+	@printf '/* written by the Makefile: do not edit */\nconst char app_version[] = "%s";\n' "$(VERSION_STR)" > $@.new
+	@if cmp -s $@.new $@; then rm $@.new; else mv $@.new $@; fi
+FORCE:
+.PHONY: FORCE
+$(OBJDIR)/version.o: $(OBJDIR)/version.c
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+$(OBJDIR)/ebackup.elf: $(OBJS) $(OBJDIR)/version.o common/atari/link.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$@.map -o $@ $(OBJS) $(OBJDIR)/version.o -lgcc
+
+$(OBJDIR)/%.o: src/%.c $(HDRS) | $(OBJDIR)
+	$(CC) $(CFLAGS) -c -o $@ $<
+$(OBJDIR)/%.o: ui/%.c $(HDRS) | $(OBJDIR)
+	$(CC) $(CFLAGS) -c -o $@ $<
+$(OBJDIR)/%.o: common/src/%.c $(HDRS) | $(OBJDIR)
+	$(CC) $(CFLAGS) -c -o $@ $<
+$(OBJDIR)/%.o: common/atari/%.c $(HDRS) | $(OBJDIR)
+	$(CC) $(CFLAGS) -c -o $@ $<
+$(OBJDIR)/%.o: common/ui/%.c $(HDRS) | $(OBJDIR)
+	$(CC) $(CFLAGS) -c -o $@ $<
+$(OBJDIR)/crt0.o: common/atari/crt0.S | $(OBJDIR)
+	$(CC) -m68000 -c -o $@ $<
+$(OBJDIR)/nf.o: common/atari/nf.S | $(OBJDIR)
+	$(CC) -m68000 -c -o $@ $<
+
+# tests/hatari/archbit.py's probe: what TOS's own GEMDOS does with the
+# archive bit (FA_ARCHIVE, 0x20) on a real FAT disk
+$(OBJDIR)/archbit.prg: tests/atari/archbit.c $(OBJDIR)/crt0.o $(OBJDIR)/nf.o $(OBJDIR)/libc.o $(OBJDIR)/tos.o $(OBJDIR)/gem.o
+	$(CC) $(CFLAGS) -c -o $(OBJDIR)/archbit.o $<
+	$(CC) $(LDFLAGS) -o $(OBJDIR)/archbit.elf $(OBJDIR)/crt0.o $(OBJDIR)/archbit.o $(OBJDIR)/gem.o \
+		$(OBJDIR)/tos.o $(OBJDIR)/libc.o $(OBJDIR)/nf.o -lgcc
+	python3 common/tools/elf2tos.py $(OBJDIR)/archbit.elf $@
+
+# what make test runs: the 68000 build checked for odd word and long
+# accesses (common's oddaccess.py), then backupgate's tests
+test: binary/ebackup.prg gatetest
+	python3 common/tools/oddaccess.py $(OBJDIR)/ebackup.elf
+
+# backupgate, the Gateway's backup service (gate/; AERA-Gateway takes it
+# with its tools/sync-backup.sh), against gateway/'s aeragate.py
+gatetest:
+	@if ls gate/test_*.py >/dev/null 2>&1; then \
+	  PYTHONPATH=gateway python3 -m unittest discover -s gate -p 'test_*.py'; \
+	else echo "gate/: no tests yet"; fi
+
+binary $(OBJDIR):
+	mkdir -p $@
+
+clean:
+	rm -rf $(OBJDIR) binary dist
+
+.PHONY: all test gatetest clean

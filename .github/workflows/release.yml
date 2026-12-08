@@ -1,0 +1,101 @@
+name: Release
+
+# Builds EBackup and publishes it as a GitHub Release: two zips, the
+# standard ebackup-x.y.zip and ebackup-x.y-firebee.zip. Two ways to start it:
+# - Actions > Release > Run workflow, on main, with the notes: it tags
+#   main's commit vX.Y, from VERSION;
+# - push a tag vX.Y that matches VERSION: the tag's message
+#   (git tag -a) is the notes.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: "What is new (Markdown): the release's notes"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Which release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(cat VERSION)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            TAG=$GITHUB_REF_NAME
+            if [ "$TAG" != "v$V" ]; then
+              echo "::error::tag $TAG, but VERSION says $V"
+              exit 1
+            fi
+          else
+            TAG=v$V
+            if [ "$GITHUB_REF_NAME" != main ]; then
+              echo "::error::run it on main"
+              exit 1
+            fi
+            if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+              echo "::error::$TAG is out already: tools/bump.py and commit first"
+              exit 1
+            fi
+          fi
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+      - name: Tools
+        run: |
+          # On 11 Nov 2026 the runners could not reach azure.archive.ubuntu.com or archive.ubuntu.com:
+          # kernel.org's mirror, over https (EPlay's finding), and apt retries; on 13 Nov kernel.org was
+          # unreachable in turn (EContact): three mirrors, the runner's apt takes the next that answers, IPv4
+          printf '%s\n' https://mirrors.edge.kernel.org/ubuntu http://azure.archive.ubuntu.com/ubuntu http://archive.ubuntu.com/ubuntu | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::ForceIPv4=true update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::ForceIPv4=true install -y gcc-m68k-linux-gnu zip autoconf automake libtool gettext autopoint pkg-config
+      - name: hcp, for the help file
+        run: common/tools/build-hcp.sh "$RUNNER_TEMP/hcp"
+      - name: Test
+        run: make test
+      - name: Build
+        run: make dist HCP="$RUNNER_TEMP/hcp/hcp"
+      - name: Check the packages
+        # what each zip must hold (the guidelines, 7.4): the same names in both; no TLS.OVL,
+        # TLS060.OVL or certificates (EBackup makes no TLS connection: the Gateway is on the home network)
+        run: |
+          V=$(cat VERSION)
+          common="ebackup.hyp ebackup.prg ebackup.ref icons/ebackup.icn icons/ebackup.rsc icons/ebackmk.icn icons/ebacknv.rsc"
+          want_std=$(printf '%s\n' $common | sort | tr '\n' ' ')
+          want_fb=$(printf '%s\n' $common | sort | tr '\n' ' ')
+          got_std=$(unzip -Z1 "dist/ebackup-$V.zip" | grep -v '/$' | sort | tr '\n' ' ')
+          got_fb=$(unzip -Z1 "dist/ebackup-$V-firebee.zip" | grep -v '/$' | sort | tr '\n' ' ')
+          echo "standard: $got_std"; echo "firebee:  $got_fb"
+          [ "$got_std" = "$want_std" ] || { echo "::error::ebackup-$V.zip holds $got_std, not $want_std"; exit 1; }
+          [ "$got_fb" = "$want_fb" ] || { echo "::error::ebackup-$V-firebee.zip holds $got_fb, not $want_fb"; exit 1; }
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            git fetch -q --force origin "refs/tags/$TAG:refs/tags/$TAG"
+            git tag -l --format='%(contents)' "$TAG" > "$RUNNER_TEMP/notes.md"
+          else
+            printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.md"
+          fi
+          # the FireBee package first and the standard one last, one at a time: every EUpdate up to 2.14
+          # takes each zip of a release, and the last one unpacked wins (the guidelines, 7.4)
+          V=$(cat VERSION)
+          gh release create "$TAG" "dist/ebackup-$V-firebee.zip" --target "$GITHUB_SHA" --title "EBackup $V" \
+            --notes-file "$RUNNER_TEMP/notes.md"
+          gh release upload "$TAG" "dist/ebackup-$V.zip"
+          # the order GitHub gives them, as EUpdate reads them (by name, not by upload; 7.4, AERA-Atari
+          # b539163): the standard zip must be the last
+          order=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '[.assets[].name] | join(" ")')
+          echo "assets: $order"
+          if [ "${order##* }" != "ebackup-$V.zip" ] || [ "$order" = "ebackup-$V.zip" ]; then
+            echo "::error::the standard zip is not the last of two assets as GitHub returns them: $order"
+            exit 1
+          fi
