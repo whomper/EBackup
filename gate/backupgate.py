@@ -58,6 +58,12 @@ The store's layout:
     STORE/<atari>/<set>/<version>/C/DOCS/LETTER.TXT
     STORE/<atari>/<set>/.partial/                the backup under way
 
+The store is the folder --store names (the installer's recipe fills it
+in: /var/lib/backupgate on the SD card, or a folder on a USB disk), and
+backupgate writes nowhere else. The disk may be shared with other uses (a
+Mac's Time Machine on a big USB disk): nothing outside the store is
+touched, and a put that would leave less than --reserve MB free on the
+disk is refused (507), so a backup never fills the disk for the others.
 It needs a file system with hard links (ext4: not a FAT or exFAT disk),
 and says so and stops at its start where the store has none.
 
@@ -65,7 +71,7 @@ The log names who backed up, how many files and bytes, never a file's name
 or a set's (7.3). Standard Python 3 only, and aeragate.py next to it.
 `aera-gateway install backup` sets it up as a service.
 
-    backupgate.py [--port 8980] [--store /var/lib/backupgate] [--allow 192.168.1.60] [-v]
+    backupgate.py --store DIR [--port 8980] [--reserve 1024] [--allow 192.168.1.60] [-v]
 """
 
 import argparse
@@ -95,7 +101,8 @@ PARTIAL = ".partial"
 
 class Config:
     allow = []              # the Ataris' addresses; empty: anyone on the home network
-    store = "/var/lib/backupgate"
+    store = None            # --store: no path of its own
+    reserve = 1024 << 20    # bytes left free on the disk for its other uses
     verbose = False
 
 
@@ -202,6 +209,12 @@ def fsync_dir(d):
         pass
     finally:
         os.close(fd)
+
+
+def free_bytes():
+    """what the disk under the store has free for an ordinary user"""
+    st = os.statvfs(Config.store)
+    return st.f_bavail * st.f_frsize
 
 
 def file_crc(path):
@@ -326,6 +339,8 @@ def do_put(q, body):
         os.unlink(dest)
     if off != have:
         raise Refused(409, "at %d\n" % have)
+    if len(body) and free_bytes() - len(body) < Config.reserve:
+        raise Refused(507, "backupgate: the Gateway's disk is full\n")
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     with open(dest, "r+b" if off else "wb") as f:
         f.seek(off)
@@ -588,8 +603,9 @@ class Handler(BaseHTTPRequestHandler):
                      {"/v1/manifest": do_manifest, "/v1/sets": do_sets, "/v1/ataris": do_ataris,
                       "/v1/versions": do_versions}
             if path in ("/", "/v1", "/v1/") and not post:
+                free = max(0, free_bytes() - Config.reserve) >> 20
                 self.answer(200, ("backupgate %s is running. Put this address in EBackup's Settings, "
-                                  "Gateway.\n" % VERSION).encode())
+                                  "Gateway.\nfree %d MB\n" % (VERSION, free)).encode())
                 return
             if path == "/v1/file" and not post:
                 self.send_file(q)
@@ -680,8 +696,10 @@ def parser():
     ap = argparse.ArgumentParser(description="The Gateway's backup service, for EBackup on the Atari")
     ap.add_argument("--port", type=int, default=8980)
     ap.add_argument("--bind", default="0.0.0.0")
-    ap.add_argument("--store", default="/var/lib/backupgate",
-                    help="the folder the backups are kept in (ext4: it needs hard links)")
+    ap.add_argument("--store", required=True,
+                    help="the folder the backups are kept in, and the only one written (ext4: it needs hard links)")
+    ap.add_argument("--reserve", type=int, default=1024,
+                    help="MB always left free on the store's disk for its other uses (default 1024)")
     ap.add_argument("--allow", action="append", default=[],
                     help="only this Atari's address may use the gateway (may repeat)")
     ap.add_argument("-v", "--verbose", action="store_true")
@@ -692,6 +710,7 @@ def main(argv=None):
     a = parser().parse_args(argv)
     Config.allow = a.allow
     Config.store = os.path.abspath(a.store)
+    Config.reserve = max(0, a.reserve) << 20
     Config.verbose = a.verbose
     if not links_ok(Config.store):
         aeragate.say("backupgate: %s can't keep hard links, which the versions share files with: "

@@ -44,6 +44,7 @@ class Gate(unittest.TestCase):
     def setUpClass(cls):
         cls.store = tempfile.mkdtemp(prefix="backupgate-")
         backupgate.Config.store = cls.store
+        backupgate.Config.reserve = 0
         backupgate.Config.allow = []
         cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), backupgate.Handler)
         cls.srv.daemon_threads = True
@@ -276,6 +277,26 @@ class Gate(unittest.TestCase):
         backupgate.Config.allow = ["192.168.1.60"]
         st, out, _ = self.req("GET", "/v1/")
         self.assertEqual(st, 403)
+
+    def test_a_disk_shared_with_others_is_never_filled(self):
+        a, s = "Falcon", "Reserve"
+        self.req("POST", "/v1/begin?" + q(a=a, s=s), b"")
+        keep = backupgate.Config.reserve
+        try:
+            backupgate.Config.reserve = backupgate.free_bytes() - 1000   # 1000 bytes left for backups
+            self.assertEqual(self.put_file(a, s, "C:\\SMALL.TXT", b"x" * 500), (200, b"safe\n"))
+            st, out = self.put_file(a, s, "C:\\BIG.BIN", b"x" * 5000)
+            self.assertEqual(st, 507)
+            self.assertIn(b"full", out)
+        finally:
+            backupgate.Config.reserve = keep
+        self.req("POST", "/v1/abort?" + q(a=a, s=s), b"")
+        self.assertFalse(os.path.exists(os.path.join(self.store, a, s, ".partial")))
+
+    def test_the_store_comes_from_the_command_line(self):
+        with self.assertRaises(SystemExit):
+            backupgate.parser().parse_args([])
+        self.assertEqual(backupgate.parser().parse_args(["--store", "/x"]).port, 8980)
 
     def test_the_store_needs_hard_links(self):
         self.assertTrue(backupgate.links_ok(self.store))
