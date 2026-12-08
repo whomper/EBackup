@@ -145,8 +145,9 @@ def read_back(img, out):
     swap(plain)
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
+    # (MiNT leaves the FAT's clean bit off, and mtools then reads nothing without MTOOLS_SKIP_CHECK)
     subprocess.run(["mcopy", "-s", "-n", "-i", plain + "@@1M", "::*", out], check=False,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(os.environ, MTOOLS_SKIP_CHECK="1"))
     os.remove(plain)
 
 
@@ -320,6 +321,8 @@ def main():
              if n.lower() == "crash.log"]
     if crash:
         fails.append("CRASH.LOG: %s" % crash[0])
+    if not os.listdir(os.path.join(work, "out")):
+        fails.append("the disk read back nothing (mtools): no CRASH.LOG check was made")
     for f in fails:
         print("FAIL " + f)
     print("aranym/run.py: %s" % ("%d failed" % len(fails) if fails else "passed"))
