@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 AERA | Erez Yaary
+"""EBackup's speed rig (the guidelines' Speed: the stock machines set it; decided 26 Oct 2026), on common's
+(common/tests/speed/speed.py). EBACKUP.PRG built with -DAES_PROFILE=20 (make build/prof/EBACKUP.PRG) reports
+every stretch of 20 ms or more between its event calls; this does what the user does, one action at a time, and
+holds each action's longest stretch to the guidelines' time. A backup or a Compare is a job: the key's own
+stretch is held to a key's time, its turns after it to a background slice's (100 ms on a 68000, 50 else).
+
+A backupgate runs here, reached through FAKESTNG as in backup_test.py. The world:
+  C:\\MANY      300 files in 6 folders: the set "Many", for Compare (the walk, the marks, the pane)
+  C:\\LETTERS   20 small files: the set "Letters", for Back up now (each file a request over the serial line)
+
+    speed.py WORK [MACHINE]          (ST:mono by default; Falcon-4:16 the other stock machine)
+
+It prints the table and fails when an action is over its time or the program crashed.
+"""
+import os
+import random
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, os.path.join(ROOT, "common", "tests", "speed"))
+sys.path.insert(0, os.path.join(ROOT, "common", "tools"))
+import speed  # noqa: E402
+
+
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+def jobs(r):
+    return [l for l in r.console().splitlines() if l.startswith("EBACKUP job ")]
+
+
+def main():
+    work = os.path.abspath(sys.argv[1])
+    machine = sys.argv[2] if len(sys.argv) > 2 else "ST:mono"
+    subprocess.run(["make", "-s", "-C", ROOT, "build/prof/EBACKUP.PRG"], check=True)
+    store = tempfile.mkdtemp(prefix="ebackup-speed-")
+    port = free_port()
+    gate = subprocess.Popen([sys.executable, os.path.join(ROOT, "gate", "backupgate.py"), "--store", store,
+                             "--port", str(port), "--bind", "127.0.0.1", "--reserve", "0"],
+                            env=dict(os.environ, PYTHONPATH=os.path.join(ROOT, "gateway")),
+                            stderr=subprocess.DEVNULL)
+    d = os.path.join(work, machine.replace(":", "-"))
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    fifo = os.path.join(d, "cmd.fifo")
+    r = speed.Rig(d, machine, display=":97", extra=["--cmd-fifo", fifo])
+
+    def undo():
+        with open(fifo, "w") as f:
+            f.write("hatari-event keypress 0x61\n")
+
+    def wait_jobs(n, most=900):
+        end = time.time() + most
+        while time.time() < end and len(jobs(r)) < n:
+            time.sleep(2)
+        return jobs(r)[n - 1] if len(jobs(r)) >= n else None
+
+    rc = 1
+    try:
+        r.extra += r.m.network()
+        r.put(os.path.join(ROOT, "build", "prof", "EBACKUP.PRG"), "EBACKUP")
+        r.write("EBACKUP.INF", "[OPTIONS]\nATARI=Speed\nGATE=127.0.0.1\nGATEPORT=%d\nNATFEATS=1\n"
+                               "[SET]\nNAME=Many\nFOLDER=C:\\MANY\nWHEN=hand\n"
+                               "[SET]\nNAME=Letters\nFOLDER=C:\\LETTERS\nWHEN=hand\n" % port)
+        rnd = random.Random(1)
+        for k in range(6):
+            sub = os.path.join(r.hd, "MANY", "DIR%d" % k)
+            os.makedirs(sub)
+            for i in range(50):
+                with open(os.path.join(sub, "F%03d.%s" % (i, rnd.choice(["TXT", "DOC", "PI1"]))), "wb") as f:
+                    f.write(os.urandom(rnd.randrange(1, 4000)))
+        os.makedirs(os.path.join(r.hd, "LETTERS"))
+        for i in range(20):
+            with open(os.path.join(r.hd, "LETTERS", "L%02d.TXT" % i), "wb") as f:
+                f.write(b"Dear ST,\r\n" * rnd.randrange(1, 30))
+        r.start("C:\\EBACKUP\\EBACKUP.PRG", ready="AESSTART", boot=180)
+        time.sleep(15)          # the first quiet turn: the Gateway asked (the info line)
+        what = r.describe()
+
+        r.act("Compare: 300 files in 6 folders", speed.KEY, lambda: r.key("ctrl+d"), job=True, moving=True)
+        line = wait_jobs(1)
+        if not line or " r=0 " not in line:
+            print("FAIL  Compare didn't end well: %s" % line)
+        r.act("Tab to the files", speed.KEY, lambda: r.key("Tab"))
+        r.act("a row down", speed.KEY, lambda: r.key("Down"))
+        r.act("a folder opened (Return)", speed.KEY, lambda: r.key("Return"))
+        r.act("a row down in the folder", speed.KEY, lambda: r.key("Down"))
+        r.act("^A: all selected", speed.KEY, lambda: r.key("ctrl+a"))
+        r.act("Backspace: up", speed.KEY, lambda: r.key("BackSpace"))
+        r.act("Settings opened", speed.DIALOG, lambda: r.key("ctrl+comma"))
+        r.act("Settings closed (Undo)", speed.WINDOW, undo)
+        r.act("Tab to the sets", speed.KEY, lambda: r.key("Tab"))
+        r.act("the next set (Letters)", speed.KEY, lambda: r.key("Down"))
+        r.act("Back up now: 20 files", speed.KEY, lambda: r.key("ctrl+b"), job=True, moving=True)
+        line = wait_jobs(2)
+        if not line or " r=0 " not in line or " sent=20 " not in line:
+            print("FAIL  the backup didn't end well: %s" % line)
+        r.act("the set's dialog (^I)", speed.DIALOG, lambda: r.key("ctrl+i"))
+        r.act("the set's dialog closed (Undo)", speed.WINDOW, undo)
+        r.act("About", speed.ABOUT_ST if r.st else speed.DIALOG, lambda: r.menu(40, 28))
+        r.act("About closed", speed.WINDOW, lambda: r.key("Return"))
+        print("on %s" % what)
+        rc = r.report()
+        if any(not l or " r=0 " not in l for l in [wait_jobs(1, 1), wait_jobs(2, 1)]):
+            rc = 1
+    finally:
+        r.stop()
+        gate.terminate()
+        shutil.rmtree(store, ignore_errors=True)
+    sys.exit(rc)
+
+
+main()

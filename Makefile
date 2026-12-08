@@ -139,6 +139,19 @@ gatetest:
 binary $(OBJDIR):
 	mkdir -p $@
 
+# make build/prof/EBACKUP.PRG: the speed rig's build (tests/hatari/speed.py), which reports each stretch of
+# PROFILE ms or more between event calls to Hatari's console (common/atari/gem.c, AESGAP, AESSTART). Only gem.c
+# is built again with AES_PROFILE; the rest is the shipped build's objects
+PROFILE ?= 20
+PROFOBJS := $(patsubst $(OBJDIR)/gem.o,$(OBJDIR)/prof/gem.o,$(OBJS))
+$(OBJDIR)/prof/gem.o: common/atari/gem.c $(HDRS)
+	mkdir -p $(OBJDIR)/prof
+	$(CC) $(CFLAGS) -DAES_PROFILE=$(PROFILE) -c -o $@ $<
+$(OBJDIR)/prof/ebackup.elf: $(PROFOBJS) $(OBJDIR)/version.o common/atari/link.ld
+	$(CC) $(LDFLAGS) -o $@ $(PROFOBJS) $(OBJDIR)/version.o -lgcc
+$(OBJDIR)/prof/EBACKUP.PRG: $(OBJDIR)/prof/ebackup.elf common/tools/elf2tos.py
+	PRGFLAGS=7 python3 common/tools/elf2tos.py $< $@
+
 # the FireBee edition (every app native on the FireBee, decided 22 Nov 2026; the guidelines, 7.4): every object
 # of ebackup.elf built again as ColdFire code (-mcpu=5475) by common's mkfirebee.py, from these very rules
 binary/firebee/ebackup.prg: $(OBJDIR)/ebackup.elf common/tools/mkfirebee.py common/atari/cpucheck_cf.S common/atari/ll64.c
