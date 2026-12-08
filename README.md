@@ -7,8 +7,8 @@ versions, a compare and a restore. Written in C for GEM.
 
 **Highlights**
 
-- **Backup sets:** the folders to back up, what to leave out (`*.BAK *.TMP`), and when: by hand, daily at a
-  time, every few hours, or when EBackup starts.
+- **Backup sets:** the folders to back up, what to leave out (`*.BAK *.TMP`), and when: by hand, or when
+  EBackup starts; at set times (daily, every few hours) with the accessory, later.
 - **Only what changed:** a file is copied when its archive bit says it changed, or its date or size differs
   from the last backup; the bit is cleared only once the Gateway has the file safe.
 - **Versions:** up to five versions of each set kept on the Gateway (you choose how many); files that didn't
