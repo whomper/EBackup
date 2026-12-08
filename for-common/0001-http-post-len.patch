@@ -1,0 +1,106 @@
+From 2f8784cd25006d30f2e6d8f8a3184583c92ab4e8 Mon Sep 17 00:00:00 2001
+From: AERA | Erez Yaary <yaary@me.com>
+Date: Tue, 8 Dec 2026 13:19:45 +0000
+Subject: [PATCH 1/2] http.c: a POST body of bytes (post_len), for EBackup's
+ pieces
+
+HTTPREQ's post_len: 0 sends post as a text, its strlen, as before; else
+that many bytes as they are, NULs and all, written after the head
+without copying them into it. tests/http: a POST of 3000 bytes with 0
+and 255 among them, its Content-Length and every byte after the head.
+
+Claude-Session: https://claude.ai/code/session_01SZeNoGnJqp6KwJ2caZ6LEE
+---
+ common/src/http.c             | 15 ++++++++++++---
+ common/src/http.h             |  4 ++++
+ common/tests/http/test_http.c | 24 ++++++++++++++++++++++++
+ 3 files changed, 40 insertions(+), 3 deletions(-)
+
+diff --git a/common/src/http.c b/common/src/http.c
+index ef65463..3112bd7 100644
+--- a/common/src/http.c
++++ b/common/src/http.c
+@@ -477,6 +477,12 @@ static int headers(CONN *c, SBUF *line, HEAD *h, HTTPRESP *rs)
+ 	}
+ }
+ 
++/* a POST body's length: post_len's bytes, or the text's */
++static long post_size(const HTTPREQ *q)
++{
++	return q->post_len > 0 ? q->post_len : (long)strlen(q->post);
++}
++
+ static int is_redirect(int s)
+ {
+ 	return s == 301 || s == 302 || s == 303 || s == 307 || s == 308;
+@@ -530,11 +536,14 @@ static int exchange(int k, const URLP *p, const HTTPREQ *q, int post, const char
+ 		sb_printf(&req, "Range: bytes=%ld-\r\n", q->range_from);
+ 	if (post)
+ 		sb_printf(&req, "Content-Type: %s\r\nContent-Length: %ld\r\n", q->ctype ? q->ctype : "application/json",
+-			  (long)strlen(q->post));
++			  post_size(q));
+ 	sb_adds(&req, "\r\n");
+-	if (post)
++	/* the body after the head, in the same write when it is a text, on its
++	   own when it is bytes (not copied: a 32 KB piece is some 10 ms of an
++	   8 MHz ST's memory) */
++	if (post && !q->post_len)
+ 		sb_adds(&req, q->post);	/* (not logged: a sign-in's password) */
+-	if (!req.s || !conn_write(c, req.s, req.len)) {
++	if (!req.s || !conn_write(c, req.s, req.len) || (post && q->post_len > 0 && !conn_write(c, q->post, q->post_len))) {
+ 		*again = req.s && may_again && !conn_stop;	/* the line had gone */
+ 		goto out;
+ 	}
+diff --git a/common/src/http.h b/common/src/http.h
+index 7e76c8b..5f338b8 100644
+--- a/common/src/http.h
++++ b/common/src/http.h
+@@ -54,6 +54,10 @@ typedef struct {
+ 	   keeps ranges and the length). Asked in a GET with Range:, kept
+ 	   across redirects, never packed (no Accept-Encoding with it) */
+ 	long range_from, range_to;
++	/* the POST body's length: 0, strlen(post) (a text, as before); else
++	   that many bytes, sent as they are, NULs and all (EBackup's pieces of
++	   a file, application/octet-stream) */
++	long post_len;
+ } HTTPREQ;
+ 
+ /* the request, its answer's body appended to body, unpacked, at most max
+diff --git a/common/tests/http/test_http.c b/common/tests/http/test_http.c
+index 9dd806f..dfd8b8e 100644
+--- a/common/tests/http/test_http.c
++++ b/common/tests/http/test_http.c
+@@ -274,6 +274,30 @@ static void t_eplay(void)
+ 	      strstr(sent[0], "Content-Type: application/json\r\nContent-Length: 37\r\n\r\n{\"Username\"") &&
+ 	      strstr(sent[0], "Authorization: MediaBrowser Client=\"EPlay\", Token=\"f00d\"\r\n"), "a POST's body and headers");
+ 
++	/* a POST of bytes (post_len): NULs and all, sent as they are (EBackup's pieces) */
++	{
++		static char bin[3000];
++		const char *hd;
++		HTTPREQ qb;
++		int i;
++		for (i = 0; i < (int)sizeof(bin); i++)
++			bin[i] = (char)(i * 7);		/* 0 and 255 among them */
++		reset();
++		script(0, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nsafe\n", -1);
++		memset(&qb, 0, sizeof(qb));
++		qb.url = "http://192.168.1.x:8980/v1/put?a=Falcon&p=C%3A%5CX";
++		qb.post = bin;
++		qb.post_len = sizeof(bin);
++		qb.ctype = "application/octet-stream";
++		sb_reset(&b);
++		check(http_request(&qb, &b, 1000, &rs, err, sizeof(err)) && rs.status == 200 && !strcmp(b.s, "safe\n"),
++		      "a POST of bytes answered");
++		hd = strstr(sent[0], "\r\n\r\n");
++		check(strstr(sent[0], "Content-Type: application/octet-stream\r\nContent-Length: 3000\r\n") && hd &&
++		      sentlen[0] == (hd + 4 - sent[0]) + (long)sizeof(bin) && !memcmp(hd + 4, bin, sizeof(bin)),
++		      "a POST of bytes: its length, and every byte after the head");
++	}
++
+ 	/* a POST redirected: 302 a GET, without the key on another host */
+ 	reset();
+ 	script(0, "HTTP/1.1 302 Found\r\nLocation: http://other.test/x\r\nContent-Length: 0\r\n\r\n", -1);
+-- 
+2.43.0
+
