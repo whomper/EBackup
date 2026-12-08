@@ -365,6 +365,7 @@ static void draw(WIN *w, GRECT *clip)
 	short x0 = win_x0(w), cols = win_cols(w);
 	/* State 10 wide, Size 10 ("385 bytes" and a space before the date), Date 10, Ver. the last 4 */
 	short cn = 0, cs = cols - 34, cz = cols - 24, cd = cols - 14, cv = cols - 4;
+	int all_lit;
 	GRECT r;
 	if (flip) {
 		/* only the rows that came on, turned over (files_select_all) */
@@ -384,7 +385,19 @@ static void draw(WIN *w, GRECT *clip)
 		text_forget();
 		return;
 	}
-	fill(clip, 0);
+	{
+		/* every row this piece shows selected and drawn by the VDI (colour; ^A): their ground in one fill, not
+		   a fill a row (^A on a stock Falcon, 16 rows: 145-155 ms, its time 150; 8 Dec 2026) */
+		long a, b;
+		all_lit = sel && (colour || !scr_cpu_wins()) && clip->y >= w->work.y + w->head_h;
+		win_clip_rows(w, clip, &a, &b);
+		if (b > w->total)
+			all_lit = 0;
+		for (; all_lit && a < b; a++)
+			if (a < first_row() || !sel[a - first_row()])
+				all_lit = 0;
+	}
+	fill(clip, all_lit ? pen[P_SEL] : 0);
 	text_ground = 0;
 	if (cs < 10) {		/* narrow: the name and the state */
 		cs = cols - 9;
@@ -418,7 +431,7 @@ static void draw(WIN *w, GRECT *clip)
 		r.y = y;
 		r.w = w->work.w;
 		r.h = ch;
-		if (dl)
+		if (dl && !all_lit)
 			fill(&r, pen[P_SEL]);
 		if (k < 0) {
 			draw_arrow(x0 + cw / 2, y + 2, cw, ch - 4, 0, colour ? pen[P_DIM] : 1);
