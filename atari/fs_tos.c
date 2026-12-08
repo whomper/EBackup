@@ -1,51 +1,45 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 AERA | Erez Yaary */
 /*
- * fs_tos.c - fs_list (src/scan.h) on GEMDOS: a folder's entries read whole
- * with Fsfirst/Fsnext in the engine's own DTA (the one before put back
- * after), hidden and system files included (a backup takes them), "." and
- * ".." and the volume label left out. One look per file (guidelines 6.5):
- * the sizes, dates and attributes come from the DTA, nothing is opened.
- *
- * To come (asked of the hub, 8 Dec 2026): on MiNT the folder read with
- * Dopendir and Dxreaddir, as common's filepick.c does, so a long name on
- * an ext2 or VFAT drive is not left out.
+ * fs_tos.c - scan.h's machine layer on GEMDOS. fs_list is common's dir_read
+ * (atari/dirread.c): a folder read whole, on MiNT with its long names,
+ * elsewhere with Fsfirst/Fsnext in a DTA of its own; hidden and system
+ * files included (a backup takes them), links left out. One look per file
+ * (guidelines 6.5): the sizes, dates and attributes come from the listing.
  */
 #include <string.h>
 #include "tos.h"
 #include "scan.h"
+#include "dirread.h"
 
-static DTA dta;
+static DTA dta;			/* fs_stat's and fs_clear_archive's */
+
+/* dir_read's entry as the walk's */
+typedef struct {
+	int (*fn)(void *u, const FSENT *e);
+	void *u;
+} TO_SCAN;
+
+static int to_scan(void *u, const DR_ENT *d)
+{
+	TO_SCAN *t = u;
+	FSENT e;
+	e.name = d->name;
+	e.size = d->size;
+	e.date = d->date;
+	e.time = d->time;
+	e.attr = d->attr;
+	return t->fn(t->u, &e);
+}
 
 int fs_list(const char *dir, int (*fn)(void *u, const FSENT *e), void *u)
 {
-	char mask[520];
-	void *old = Fgetdta();
-	long n = (long)strlen(dir), r;
-	if (n + 5 > (long)sizeof(mask))
-		return -1;
-	memcpy(mask, dir, n);
-	if (n && mask[n - 1] != '\\')
-		mask[n++] = '\\';
-	strcpy(mask + n, "*.*");
-	Fsetdta(&dta);
-	for (r = Fsfirst(mask, FA_RDONLY | FA_HIDDEN | FA_SYSTEM | FA_DIR); r == 0; r = Fsnext()) {
-		FSENT e;
-		if (dta.d_attrib & FA_VOLUME)
-			continue;
-		if (dta.d_fname[0] == '.' && (!dta.d_fname[1] || (dta.d_fname[1] == '.' && !dta.d_fname[2])))
-			continue;
-		e.name = dta.d_fname;
-		e.size = (long)dta.d_length;
-		e.date = dta.d_date;
-		e.time = dta.d_time;
-		e.attr = dta.d_attrib;
-		if (fn(u, &e))
-			break;
-	}
-	Fsetdta(old);
-	/* -33 (no file) and -49 (no more) are an empty folder's or the end */
-	return (r == 0 || r == -33 || r == -49) ? 0 : -1;
+	TO_SCAN t;
+	t.fn = fn;
+	t.u = u;
+	/* every file, hidden and system ones too; MiNT's long names; links left out (a link to a folder above
+	   would lead the walk round for ever) */
+	return dir_read(dir, DR_NOLINKS, to_scan, &t) < 0 ? -1 : 0;
 }
 
 long fs_read(const char *path, long off, void *buf, long n)
