@@ -142,7 +142,18 @@ binary $(OBJDIR):
 clean:
 	rm -rf $(OBJDIR) binary dist
 
-.PHONY: all test itest gatetest clean icons aranym
+.PHONY: all test itest gatetest clean icons aranym help
+
+# the help file for ST-Guide and HypView, from docs/GUIDE.md, with the family's front page (guidelines 4.3,
+# common/tools/helpfront.py, from docs/front.json); needs hcp (common/tools/build-hcp.sh builds it):
+# make help HCP=/path/to/hcp
+HCP     ?= hcp
+help: binary/ebackup.hyp
+binary/ebackup.hyp: docs/GUIDE.md common/tools/mkhelp.py VERSION docs/front.json docs/help/WINDOW.IMG \
+		common/tools/helpfront.py | $(OBJDIR) binary
+	python3 common/tools/mkhelp.py docs/GUIDE.md VERSION $(OBJDIR)/EBACKUP.STG --help-page Keys
+	python3 common/tools/helpfront.py page docs/front.json $(OBJDIR)/EBACKUP.STG $(OBJDIR)/EBACKUP.STG
+	$(HCP) -o $@ $(OBJDIR)/EBACKUP.STG
 
 # the regression gate's row 5 (decided 8 Dec 2026): MiNT + XaAES on a 32-bit screen in ARAnyM (common's rig;
 # apt install aranym): the window, Compare with no Gateway there (its alert), ^Q; shots in build/aranym/shots

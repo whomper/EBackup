@@ -1,0 +1,9 @@
+{
+ "name": "EBackup",
+ "banner": "EBACKUP",
+ "address": "github.com/whomper/EBackup",
+ "welcome": ["Welcome to **EBackup**: time travel for your files, on any Atari. It backs up your folders to the Gateway on your home network, copies only what changed, keeps several versions of each backup, shows what is new, changed or deleted, and brings back a file, a folder or a whole set, as it is now or as it was."],
+ "window": {"title": "The window", "picture": "docs/help/WINDOW.IMG", "intro": "One window, two sides:", "items": ["Your backup sets: choose one, back it up or compare it.", "The set beside its last backup: New, Changed, Deleted or Same.", "Back up now, Compare, Restore and New set."], "more": "More in [[Backing up]], [[Compare]], [[Restore]] and [[Keys]]."},
+ "diagram": {"title": "Where your backups go", "boxes": [["Your Atari", "EBackup"], ["Raspberry Pi", "the Gateway"], ["Its disk", "SD or USB"]], "arrows": ["home net", "versions"], "after": ["Every Atari backs up under its own name, so several can share one Gateway. See [[The Gateway]]."]},
+ "contents": [["Getting started", ["What you need", "Installing", "The Gateway", "Settings"]], ["Every day", ["Backup sets", "Backing up", "Compare", "Restore", "Keys"]], ["When things go wrong", ["When something goes wrong", "EBACKUP.INF"]]]
+}

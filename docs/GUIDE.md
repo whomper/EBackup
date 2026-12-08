@@ -1,0 +1,200 @@
+# EBackup user guide
+
+EBackup backs up the folders and files of your Atari to the Gateway's
+storage on your home network, and brings them back. It copies only what
+changed since the last backup, keeps several versions of each backup on
+the Gateway, shows what is new, changed or deleted, and restores a file,
+a folder or a whole set, as it is now or as it was.
+
+## What you need
+
+- An Atari: ST (a 1 MB ST too), STE, Mega ST/STE, TT, Falcon, or a
+  FireBee, with TOS 1.04 or newer, EmuTOS, MagiC or MiNT, and a screen
+  of at least 640×200 (ST medium)
+- A TCP/IP stack: **STinG** on plain TOS, or **MiNTnet** under FreeMiNT,
+  or MagiC-Net
+- The **Gateway** on your home network (a Raspberry Pi with AERA Gateway
+  1.83 or newer), with its backup service installed: see
+  [The Gateway](#the-gateway)
+- Under TOS, Atari's `FOLDR100.PRG` in your `AUTO` folder, renamed for
+  more room (`FOLDR400.PRG`): TOS keeps an entry for every folder a
+  program has looked into, and a backup looks into many
+
+## Installing
+
+The files are in the latest release on EBackup's GitHub page
+(github.com/whomper/EBackup/releases), in two packages with the same
+names in them: `ebackup-x.y.zip` for the ST, STE, TT and Falcon, and
+`ebackup-x.y-firebee.zip` for the FireBee, whose `EBACKUP.PRG` is built
+for its ColdFire. Take the one for your Atari and copy `EBACKUP.PRG`
+and `EBACKUP.HYP` into a folder of their own, on any drive. The help
+file is found next to the program, or in ST-Guide's or HypView's folder.
+
+EBackup keeps its settings in `EBACKUP.INF` in the root of the drive
+your Atari started from, so that every copy of EBackup on that Atari
+finds the same sets.
+
+## The Gateway
+
+The backups live on the Gateway, in a folder named when its backup
+service is installed: the Pi's SD card by default, or a USB disk. On the
+Pi, after updating the Gateway:
+
+    sudo aera-gateway install backup
+    sudo aera-gateway install backup --store /media/usb/backups
+
+The folder must be on a Linux disk (ext4): the versions share the files
+that did not change between them, and that needs a Linux disk. The
+installer checks it and says so.
+
+In EBackup, **Options > Settings > Gateway** takes the Gateway's
+address and the port of its backup service (8980). Every Atari backs up
+under its own name, set in **Settings > General**, so several Ataris
+can share one Gateway.
+
+The info line at the top of the window says whether the Gateway
+answers, how many sets there are, and how much they hold on the
+Gateway.
+
+## Backup sets
+
+A backup set is what is backed up together: up to 8 folders, the files
+to leave out, and when. **Backup > New set...** (^N) makes one,
+**Edit set...** (^I) changes the chosen one, **Delete set...** (Del)
+removes it from the list; its backups stay on the Gateway.
+
+- **Name**: what the set is called, here and on the Gateway.
+- **Folders**: **Add folder...** picks one; everything in it is backed
+  up, folders inside it too. A name with `*` or `?` at the end, such as
+  `C:\*.ACC`, takes only those files of that folder.
+- **Leave out**: names of files and folders not to back up, with `*`
+  and `?`, separated by spaces: `*.BAK *.TMP`.
+- **When**: **By hand**, **Daily at** a time, **Every** so many hours,
+  or **At start** (when EBackup starts). In this version the program
+  backs up by hand and at start; the times come with EBackup's
+  accessory.
+
+## Backing up
+
+Choose a set on the left and **Back up now** (^B). EBackup looks
+through the set's folders, sends what changed, and says how it went in
+the status line: "Backed up Documents: 14 files, 2.3 MB". The progress
+bar and the time left show while it runs. **Stop** (Undo) stops it;
+what was sent is kept, and the next backup goes on from there.
+
+A file is sent when:
+
+- its archive bit is set (TOS sets it when a file is written), or
+- its date or size is not what the last backup has (**Settings >
+  Backup > Also compare date and size**): this finds the changes on
+  disks that keep no archive bit, and from programs that don't set it.
+
+Once the Gateway has a file safe, EBackup clears its archive bit
+(**Clear the archive bit**). A file that keeps changing while it is
+read is left out of that backup, and the status line says so.
+
+Each backup is a version on the Gateway. A version shares the files
+that did not change with the one before, so it takes only the room of
+what changed. **Keep up to N versions** (5 by default) sets how many
+each set keeps; the oldest goes when there are more. A file deleted on
+the Atari stays on the Gateway until the last version that has it goes.
+
+## Compare
+
+**Compare** (^D, or a double click on a set) shows the chosen set
+beside its last backup, a folder at a time, on the right. Each file is:
+
+- **New**: on the Atari, not yet backed up
+- **Changed**: different from the last backup
+- **Deleted**: in the last backup, no longer on the Atari
+- **Same**: as backed up
+
+A folder says how many in it are not the same. Double click a folder
+(or Return) to open it, `..` or Backspace to go up. **Ver.** is how many
+versions on the Gateway have the file.
+
+## Restore
+
+**Restore...** (^R) brings files back from the Gateway:
+
+- from the right pane, after a Compare: the files and folders selected
+  there (Shift or Control adds to a selection, ^A selects all; a double
+  click on a file opens its versions);
+- from the sets on the left: the whole set.
+
+The dialog lists the versions, newest first, with their date and size;
+"on the Atari now" marks the version that is the file you have. Choose
+one, then:
+
+- **To its place**: where it was backed up from;
+- **To a folder...**: into a folder you choose, keeping the folders
+  below the one you were looking at (a whole set keeps its folders from
+  the drive's root down).
+
+When a file is there already, EBackup asks: **Replace**, **Skip**
+(the default) or **Cancel** (**Settings > Backup > Ask before restoring
+over a file**). A restored file has the date and attributes it was
+backed up with, and each file is checked on arrival: a file that came
+back different from the one backed up is not written.
+
+## Settings
+
+**Options > Settings...** (^,) has three pages:
+
+- **General**: this Atari's name on the Gateway; **Use the system file
+  selector** in place of the family's file dialog for Add folder and
+  To a folder.
+- **Backup**: **Keep up to N versions** (1 to 99), **Clear the archive
+  bit**, **Also compare date and size**, **Back up when EBackup
+  starts** (every set, as if each were At start), **Ask before
+  restoring over a file**.
+- **Gateway**: its address and port.
+
+**Options > Write a log** writes `EBACKUP.LOG` next to the program, for
+finding out what went wrong.
+
+## Keys
+
+| Key            | What it does                                  |
+|----------------|-----------------------------------------------|
+| ^B             | Back up now                                   |
+| ^D             | Compare                                       |
+| ^R             | Restore...                                    |
+| Undo, Esc      | Stop                                          |
+| ^N             | New set...                                    |
+| ^I             | Edit set...                                   |
+| Del            | Delete set...                                 |
+| ^A             | Select all                                    |
+| Return         | Compare a set, open a folder                  |
+| Backspace      | The folder up                                 |
+| Tab            | The other pane                                |
+| Insert         | The row's menu                                |
+| F10            | The Hebrew keyboard                           |
+| ^,             | Settings...                                   |
+| ^Q, ^U         | Quit                                          |
+| Help           | This guide                                    |
+
+In dialogs, Tab, Space and the arrows reach every control; Return is
+the default button and Undo is Cancel. A right click on a set or a
+compared file gives its menu.
+
+## When something goes wrong
+
+- **"The Gateway doesn't answer: is it on?"**: the Pi is off, not on
+  the network, or the address or port in **Settings > Gateway** is not
+  its own. The info line says "not answering" too.
+- **"The Gateway's disk is full."**: the backup stopped; what was sent
+  is kept. Lower **Keep up to N versions**, or give the backups a
+  bigger disk.
+- **"The Gateway refused the backup"**: its words follow; a file name
+  the Gateway can't keep, for instance.
+- **"Not enough memory for this set's list of files."**: the set has
+  more files than fit; split it into two sets.
+- **"The Atari's disk refused to write"**: the disk is full or locked,
+  during a restore.
+
+## EBACKUP.INF
+
+EBackup's settings and sets, in the root of the drive the Atari started
+from. It is plain text with a note before each line, written by
+EBackup; there is no need to edit it.
