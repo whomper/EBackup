@@ -1,0 +1,308 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 AERA | Erez Yaary */
+/*
+ * dialogs.c - EBackup's dialogs, built with common's engines: Settings
+ * (settings.c, guidelines 6.1: General, Backup, Gateway, decided 8 Dec
+ * 2026), the Backup set dialog (dlgbuild.c, the design's words), Keys...
+ * The About box (common's aboutbox.c) comes with EBackup's icon, which the
+ * hub draws (8 Dec 2026).
+ */
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "ui.h"
+#include "settings.h"
+#include "dlgbuild.h"
+#include "dialog.h"
+#include "filepick.h"
+#include "util.h"
+
+/* ---------------- Settings ---------------- */
+
+static char s_name[33], s_keep[3], s_gate[64], s_port[6];
+static short s_clear, s_datesize, s_atstart, s_askover, s_sysfsel;
+
+/* General (decided 8 Dec 2026): this Atari's name, the system file selector */
+static void page_general(SETTINGS *s, short x, short y, void *user)
+{
+	(void)y;
+	(void)user;
+	set_text(s, x, set_y(s, 0), "This Atari's name:");
+	set_field(s, x + SET_FX - 10, set_y(s, 0), s_name, 20, 'X');
+	set_tick(s, x, set_y(s, 2), "Use the system file selector", &s_sysfsel);
+}
+
+/* Backup: the design's five */
+static void page_backup(SETTINGS *s, short x, short y, void *user)
+{
+	(void)y;
+	(void)user;
+	set_text(s, x, set_y(s, 0), "Keep up to");
+	set_field(s, x + 11, set_y(s, 0), s_keep, 2, '9');
+	set_text(s, x + 15, set_y(s, 0), "versions");
+	set_tick(s, x, set_y(s, 1), "Clear the archive bit", &s_clear);
+	set_tick(s, x, set_y(s, 2), "Also compare date and size", &s_datesize);
+	set_tick(s, x, set_y(s, 3), "Back up when EBackup starts", &s_atstart);
+	set_tick(s, x, set_y(s, 4), "Ask before restoring over a file", &s_askover);
+}
+
+/* Gateway: the family's words (7.3), its address and port; no Direct connection (decided 8 Dec 2026) */
+static void page_gateway(SETTINGS *s, short x, short y, void *user)
+{
+	(void)y;
+	(void)user;
+	set_text(s, x, set_y(s, 0), "Through the Gateway:");
+	set_text(s, x + 2, set_y(s, 1), "Address:");
+	set_field(s, x + SET_FX - 10, set_y(s, 1), s_gate, 20, 'X');
+	set_text(s, x + 2, set_y(s, 2), "Port:");
+	set_field(s, x + SET_FX, set_y(s, 2), s_port, 5, '9');
+}
+
+/* a number out of its limits says so (D30) */
+static int settings_check(SETTINGS *s, void *user)
+{
+	long k = atol(s_keep), p = atol(s_port);
+	(void)user;
+	if (k < 1 || k > 99) {
+		alert(1, "[1][Keep up to 1 to 99 versions.][ OK ]");
+		set_show(s, 1);
+		return 0;
+	}
+	if (p < 1 || p > 65535) {
+		alert(1, "[1][The port is a number|from 1 to 65535.][ OK ]");
+		set_show(s, 2);
+		return 0;
+	}
+	return 1;
+}
+
+int dlg_settings(void)
+{
+	static const SET_PAGE pages[] = { { "General", page_general }, { "Backup", page_backup },
+					  { "Gateway", page_gateway } };
+	SET_DEF d;
+	str_copy(s_name, opt.atari, sizeof(s_name));
+	snprintf(s_keep, sizeof(s_keep), "%d", opt.keep);
+	str_copy(s_gate, opt.gate, sizeof(s_gate));
+	snprintf(s_port, sizeof(s_port), "%u", opt.gateport);
+	s_clear = opt.clearbit;
+	s_datesize = opt.datesize;
+	s_atstart = opt.atstart;
+	s_askover = opt.askover;
+	s_sysfsel = opt.sysfsel;
+	memset(&d, 0, sizeof(d));
+	d.title = "Settings";
+	d.pages = pages;
+	d.npages = 3;
+	d.height = 16;
+	d.check = settings_check;
+	if (!settings_dialog(&d))
+		return 0;
+	if (s_name[0])
+		str_copy(opt.atari, s_name, sizeof(opt.atari));
+	opt.keep = (short)atol(s_keep);
+	str_copy(opt.gate, s_gate, sizeof(opt.gate));
+	opt.gateport = (unsigned short)atol(s_port);
+	opt.clearbit = s_clear;
+	opt.datesize = s_datesize;
+	opt.atstart = s_atstart;
+	opt.askover = s_askover;
+	opt.sysfsel = s_sysfsel;
+	filepick_system = opt.sysfsel;
+	return 1;
+}
+
+/* ---------------- the Backup set dialog (the design's) ---------------- */
+
+#define SW 46			/* the dialog's width, characters */
+#define SROWS 5			/* folder rows shown */
+
+static char f_name[32], f_leave[64], f_hh[3], f_mm[3], f_every[3];
+static char f_rows[MAXFOLDER][FOLDERLEN];
+static short f_n, f_sel = -1;
+static char fp_dir[FP_PATH], fp_recent[FP_RECENT][FP_PATH];
+
+int dlg_set(BSET *s, int is_new)
+{
+	DLGB b;
+	OBJECT *t;
+	short o_row[SROWS], o_add, o_remove, o_name, o_hand, o_daily, o_every, o_start, o_ok, o_cancel, i, r, y;
+	short when;
+	(void)is_new;
+	if (db_alloc(&b, 64, 24, 0, 0, 0))
+		return 0;
+	str_copy(f_name, s->name, sizeof(f_name));
+	str_copy(f_leave, s->leaveout, sizeof(f_leave));
+	snprintf(f_hh, sizeof(f_hh), "%02d", s->at_h);
+	snprintf(f_mm, sizeof(f_mm), "%02d", s->at_m);
+	snprintf(f_every, sizeof(f_every), "%d", s->every);
+	for (f_n = 0; f_n < s->nfolder; f_n++)
+		str_copy(f_rows[f_n], s->folder[f_n], FOLDERLEN);
+	f_sel = -1;
+	when = s->when;
+	db_begin(&b, SW, 18);
+	db_band(&b, SW, " Backup set");
+	o_name = db_text(&b, 2, 2, "Name:");
+	o_name = db_field(&b, 9, 2, f_name, 24, 'X');
+	db_text(&b, 2, 4, "Folders:");
+	db_add(&b, G_BOX, 0, 0, 0x00011100L, 2, 5, SW - 4, SROWS);
+	for (i = 0; i < SROWS; i++)
+		o_row[i] = db_add(&b, G_STRING, TOUCHEXIT, 0, (long)(i < f_n ? f_rows[i] : ""), 3, 5 + i, SW - 6, 1);
+	o_add = db_button(&b, 2, 11, 14, "Add folder...", EXIT);
+	o_remove = db_button(&b, 18, 11, 10, "Remove", EXIT);
+	db_text(&b, 2, 13, "Leave out:");
+	db_field(&b, 13, 13, f_leave, 30, 'X');
+	y = 15;
+	o_hand = db_button(&b, 2, y, 10, "By hand", SELECTABLE | RBUTTON | TOUCHEXIT);
+	o_daily = db_button(&b, 13, y, 10, "Daily at", SELECTABLE | RBUTTON | TOUCHEXIT);
+	db_field(&b, 24, y, f_hh, 2, '9');
+	db_text(&b, 27, y, ":");
+	db_field(&b, 28, y, f_mm, 2, '9');
+	o_every = db_button(&b, 2, y + 1, 10, "Every", SELECTABLE | RBUTTON | TOUCHEXIT);
+	db_field(&b, 13, y + 1, f_every, 2, '9');
+	db_text(&b, 16, y + 1, "hours");
+	o_start = db_button(&b, 24, y + 1, 10, "At start", SELECTABLE | RBUTTON | TOUCHEXIT);
+	o_cancel = db_button(&b, SW - 24, 17, 10, "Cancel", SELECTABLE | EXIT);
+	o_ok = db_button(&b, SW - 12, 17, 10, "OK", SELECTABLE | EXIT | DEFAULT);
+	db_end(&b);
+	t = b.tree;
+	t[when == W_DAILY ? o_daily : when == W_EVERY ? o_every : when == W_START ? o_start : o_hand].ob_state |= SELECTED;
+	dlg_name("Backup set");
+	for (;;) {
+		r = dlg_modal(t, o_name, o_cancel);
+		if (r < 0 || r == o_cancel)
+			break;
+		for (i = 0; i < SROWS; i++)
+			if (r == o_row[i]) {
+				f_sel = i < f_n ? i : -1;
+				break;
+			}
+		if (i < SROWS) {
+			short k;
+			for (k = 0; k < SROWS; k++)
+				t[o_row[k]].ob_state = (short)(k == f_sel ? SELECTED : 0);
+			continue;
+		}
+		if (r == o_add) {
+			static const FP_SPEC spec = { "Add folder", FP_CHOOSE_OK, "No folder added from yet", 0, 0, 0 };
+			char path[FP_PATH];
+			t[o_add].ob_state &= ~SELECTED;
+			if (f_n >= MAXFOLDER) {
+				alert(1, "[1][A set has up to 8 folders.][ OK ]");
+				continue;
+			}
+			if (filepick_folder(&spec, fp_dir, fp_recent, path, sizeof(path), 0)) {
+				size_t n = strlen(path);
+				if (n > 3 && path[n - 1] == '\\')
+					path[n - 1] = 0;		/* "C:\DOCS" as the design writes it; a root stays "C:\" */
+				str_copy(f_rows[f_n], path, FOLDERLEN);
+				if (f_n < SROWS)
+					t[o_row[f_n]].ob_spec = (long)f_rows[f_n];
+				f_n++;
+			}
+			continue;
+		}
+		if (r == o_remove) {
+			t[o_remove].ob_state &= ~SELECTED;
+			if (f_sel >= 0) {
+				for (i = f_sel; i + 1 < f_n; i++)
+					str_copy(f_rows[i], f_rows[i + 1], FOLDERLEN);
+				f_n--;
+				f_rows[f_n][0] = 0;
+				t[o_row[f_sel]].ob_state = 0;
+				f_sel = -1;
+			}
+			continue;
+		}
+		if (r == o_hand || r == o_daily || r == o_every || r == o_start)
+			continue;
+		if (r == o_ok) {
+			long hh = atol(f_hh), mm = atol(f_mm), ev = atol(f_every);
+			if (!f_name[0]) {
+				alert(1, "[1][The set needs a name.][ OK ]");
+				continue;
+			}
+			if ((t[o_daily].ob_state & SELECTED) && (hh > 23 || mm > 59)) {
+				alert(1, "[1][A time from 00:00 to 23:59.][ OK ]");
+				continue;
+			}
+			if ((t[o_every].ob_state & SELECTED) && (ev < 1 || ev > 99)) {
+				alert(1, "[1][Every 1 to 99 hours.][ OK ]");
+				continue;
+			}
+			str_copy(s->name, f_name, sizeof(s->name));
+			str_copy(s->leaveout, f_leave, sizeof(s->leaveout));
+			for (i = 0; i < f_n; i++)
+				str_copy(s->folder[i], f_rows[i], FOLDERLEN);
+			s->nfolder = f_n;
+			s->when = (t[o_daily].ob_state & SELECTED) ? W_DAILY : (t[o_every].ob_state & SELECTED) ? W_EVERY :
+				  (t[o_start].ob_state & SELECTED) ? W_START : W_HAND;
+			s->at_h = (short)hh;
+			s->at_m = (short)mm;
+			s->every = (short)(ev ? ev : 4);
+			db_free(&b);
+			return 1;
+		}
+	}
+	db_free(&b);
+	return 0;
+}
+
+/* ---------------- Keys... ---------------- */
+
+void dlg_shortcuts(void)
+{
+	/* the menu's keys (decided 8 Dec 2026), written by hand from it (3.2) */
+	static const char *lines[] = {
+		"^B  back up now            ^D  compare",
+		"^R  restore                Undo, Esc  stop",
+		"^N  new set                ^I  edit set",
+		"Del delete set             ^A  select all",
+		"Return, double-click: compare a set, open a folder",
+		"Backspace  the folder up   Tab  the other pane",
+		"Insert  the row's menu     F10 Hebrew keyboard",
+		"^,  Settings               ^U, ^Q  quit",
+		"Help  the user guide",
+		"In dialogs: Tab, Space, the arrows reach every control"
+	};
+	DLGB b;
+	short i, n = (short)(sizeof(lines) / sizeof(lines[0])), ok;
+	const short W = 60;
+	if (db_alloc(&b, n + 4, 0, 0, 0, 0))
+		return;
+	db_begin(&b, W, n + 6);
+	db_band(&b, W, " Keys");
+	for (i = 0; i < n; i++)
+		db_text(&b, 3, 3 + i, lines[i]);
+	ok = db_button(&b, W - 12, n + 4, 10, "OK", SELECTABLE | EXIT | DEFAULT);
+	db_end(&b);
+	dlg_name("Keys");
+	dlg_modal(b.tree, -1, ok);
+	db_free(&b);
+}
+
+/* ---------------- About ---------------- */
+
+/* the family's About box (common/ui/aboutbox.c; "Time travel for your files, on any Atari", decided
+   8 Dec 2026) once EBackup's icon is drawn: until then nothing opens */
+void dlg_about(void)
+{
+}
+
+/* the iconified window: EBackup's icon (common/ui/iconify.c's icon_redraw) once it is drawn; until then
+   its area white */
+void icon_window(GRECT *area)
+{
+	GRECT r;
+	if (main_h <= 0)
+		return;
+	if (area)
+		r = *area;
+	else
+		wind_get(main_h, WF_WORKXYWH, &r.x, &r.y, &r.w, &r.h);
+	graf_mouse(M_OFF, 0);
+	clip_on(&r);
+	fill(&r, 0);
+	clip_off();
+	graf_mouse(M_ON, 0);
+}

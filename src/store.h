@@ -37,6 +37,7 @@ typedef struct {
 	short datesize;		/* "Also compare date and size" */
 	short atstart;		/* "Back up when EBackup starts" */
 	short askover;		/* "Ask before restoring over a file" */
+	short sysfsel;		/* "Use the system file selector" (common's filepick_system) */
 	char gate[64];		/* the Gateway's address */
 	unsigned short gateport;	/* its backup service's port, 8980 */
 	short log;		/* Options > Write a log (guidelines 6.5) */

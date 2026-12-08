@@ -29,17 +29,24 @@ CFLAGS  := -m68000 -Os -fomit-frame-pointer -ffreestanding -fno-builtin \
 # each function and variable in a section of its own, and the link leaves
 # out those nothing uses (guidelines, the 68000 machines)
 CFLAGS  += -ffunction-sections -fdata-sections $(APPCF)
+# common's dialogs drawn by the CPU on an ST (a program, never an accessory),
+# one click asked of the AES (click.c), and the file dialog's folder mode
+# (Add folder..., To a folder...): as EFTP's and EConvert's
+CFLAGS  += -DDLG_CPU -DDLG_CLICK -DFP_FOLDERS
 LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/atari/link.ld \
            -Wl,--build-id=none -Wl,-z,noexecstack -Wl,--no-warn-rwx-segments -Wl,--gc-sections
 
 # the engine (src/, no GEM: also built for this computer), the Atari runtime
 # and the GEM side; the lists grow with phase 1
 CORE    := manifest scan store xfer crc32 http conn inflate tls_none util dirlist futil
-ATARI   := libc tos gem fs_tos dirread plat_tos
-UI      := main cpucheck
+ATARI   := libc tos gem fs_tos dirread plat_tos net_tos sting crash bigbuf
+UI      := main win draw font colours sets files job dialogs \
+           text panebar arrowed click iconify offdraw offpage dialog popup mbar aboutbox aboutline alert field \
+           clip clipedit dd hebkey tooltip progbar theme help av notify settings dlgbuild filepick fsel bidi \
+           cpucheck
 
 OBJDIR  := build
-OBJS    := $(OBJDIR)/crt0.o $(OBJDIR)/nf.o $(addprefix $(OBJDIR)/,$(addsuffix .o,$(CORE) $(ATARI) $(UI)))
+OBJS    := $(OBJDIR)/crt0.o $(OBJDIR)/sting_s.o $(OBJDIR)/crash_s.o $(OBJDIR)/nf.o $(addprefix $(OBJDIR)/,$(addsuffix .o,$(CORE) $(ATARI) $(UI)))
 HDRS    := $(wildcard src/*.h atari/*.h ui/*.h common/src/*.h common/atari/*.h common/atari/include/*.h common/ui/*.h)
 
 all: binary/ebackup.prg
@@ -74,6 +81,10 @@ $(OBJDIR)/%.o: common/atari/%.c $(HDRS) | $(OBJDIR)
 $(OBJDIR)/%.o: common/ui/%.c $(HDRS) | $(OBJDIR)
 	$(CC) $(CFLAGS) -c -o $@ $<
 $(OBJDIR)/crt0.o: common/atari/crt0.S | $(OBJDIR)
+	$(CC) -m68000 -c -o $@ $<
+$(OBJDIR)/sting_s.o: common/atari/sting.S | $(OBJDIR)
+	$(CC) -m68000 -c -o $@ $<
+$(OBJDIR)/crash_s.o: common/atari/crash.S | $(OBJDIR)
 	$(CC) -m68000 -c -o $@ $<
 $(OBJDIR)/nf.o: common/atari/nf.S | $(OBJDIR)
 	$(CC) -m68000 -c -o $@ $<

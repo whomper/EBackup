@@ -1,0 +1,212 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 AERA | Erez Yaary */
+/*
+ * sets.c - the left pane: the backup sets, as the design shows them, two
+ * rows a set, its name and under it its folders and when it is backed up
+ * ("C:\DOCS, daily 18:00"). A click or the arrows choose a set (on the
+ * press, guidelines 5.8); its double click or Return compares it; the
+ * right button or Insert opens its menu (decided 8 Dec 2026). Drawn and
+ * selected the way EFTP's file panes are (its ui/files.c).
+ */
+#include <string.h>
+#include <stdio.h>
+#include "ui.h"
+#include "colours.h"
+#include "click.h"
+#include "util.h"
+
+static short cur = -1;			/* the chosen set, or -1 */
+
+BSET *sets_chosen(void)
+{
+	return cur >= 0 && cur < nsets ? sets[cur] : 0;
+}
+
+/* the second row: "C:\DOCS, C:\LETTERS, daily 18:00" (the design's words) */
+static void detail(const BSET *s, char *out, int size)
+{
+	short i;
+	out[0] = 0;
+	for (i = 0; i < s->nfolder; i++)
+		snprintf(out + strlen(out), size - strlen(out), "%s%s", i ? ", " : "", s->folder[i]);
+	switch (s->when) {
+	case W_DAILY:
+		snprintf(out + strlen(out), size - strlen(out), "%sdaily %02d:%02d", s->nfolder ? ", " : "", s->at_h,
+			 s->at_m);
+		break;
+	case W_EVERY:
+		snprintf(out + strlen(out), size - strlen(out), "%severy %d hours", s->nfolder ? ", " : "", s->every);
+		break;
+	case W_START:
+		snprintf(out + strlen(out), size - strlen(out), "%sat start", s->nfolder ? ", " : "");
+		break;
+	default:
+		snprintf(out + strlen(out), size - strlen(out), "%sby hand", s->nfolder ? ", " : "");
+	}
+}
+
+static void draw(WIN *w, GRECT *clip)
+{
+	long i, end;
+	short x0 = win_x0(w), cols = win_cols(w);
+	GRECT r;
+	fill(clip, 0);
+	text_ground = 0;
+	win_clip_rows(w, clip, &i, &end);
+	for (; i < (long)nsets * 2 && i < end; i++) {
+		const BSET *s = sets[i >> 1];
+		short y = w->work.y + w->head_h + (short)(i - w->top) * ch;
+		int lit = (i >> 1) == cur;
+		char t[300];
+		r.x = w->work.x;
+		r.y = y;
+		r.w = w->work.w;
+		r.h = ch;
+		if (lit)
+			fill(&r, pen[P_SEL]);
+		if (!(i & 1)) {
+			text_at(x0, y, s->name, (long)strlen(s->name), cols, (lit ? TX_INVERSE : 0) | TX_RIGHT);
+		} else {
+			detail(s, t, sizeof(t));
+			text_pen = lit ? 1 : pen[P_DIM];
+			text_at(x0 + cw, y, t, (long)strlen(t), cols - 1, (lit ? TX_INVERSE : 0) | TX_LTR);
+			text_pen = 1;
+		}
+	}
+	text_ground = -1;
+}
+
+/* the set chosen: its two rows and the old one's drawn, the right pane emptied (another set's files) */
+void sets_choose(BSET *s)
+{
+	short k, old = cur;
+	for (k = 0; k < nsets && sets[k] != s; k++)
+		;
+	if (k == nsets || k == cur)
+		return;
+	cur = k;
+	win_batch(1);
+	win_ensure_visible(&w_sets, (long)cur * 2 + 1);
+	win_ensure_visible(&w_sets, (long)cur * 2);
+	if (old >= 0)
+		win_redraw_lines(&w_sets, (long)old * 2, 2);
+	win_redraw_lines(&w_sets, (long)cur * 2, 2);
+	files_show(0, 0);
+	win_title(&w_files, s->name);
+	toolbar_redraw();
+	win_batch(0);
+	menu_update();
+}
+
+static void rclick(WIN *w, short mx, short my);
+
+static void click(WIN *w, short mx, short my, short clicks, short kstate)
+{
+	long row = w->top + (my - w->work.y - w->head_h) / ch;
+	short id, dbl, k, dx, dy;
+	GRECT r;
+	(void)clicks;
+	(void)kstate;
+	if (row < 0 || row >= (long)nsets * 2)
+		return;
+	/* 5.8: chosen on the press; a double click's release on it compares */
+	id = (short)(0x2000 | (row >> 1));
+	dbl = (short)press_double(id, mx, my);
+	k = (short)press_update_begin();
+	win_pressing(1);
+	sets_choose(sets[row >> 1]);
+	win_pressing(0);
+	press_update_end(k);
+	r.x = w->work.x;
+	r.y = w->work.y + w->head_h + (short)(((row & ~1L) - w->top) * ch);
+	r.w = w->work.w;
+	r.h = 2 * ch;
+	if (press_track(&r, mx, my, 0, win_message, &dx, &dy) == PRESS_IN && dbl)
+		ui_command(C_COMPARE);
+}
+
+/* the set's menu (decided 8 Dec 2026): the bar's commands and keys (MENUS 3.2) */
+static void rclick(WIN *w, short mx, short my)
+{
+	static const char *items[] = {
+		"Back up now      ^B", "Compare          ^D", "Restore...       ^R", "-",
+		"Edit set...      ^I", "Delete set...   Del"
+	};
+	static const short cmd[] = { C_BACKUP, C_COMPARE, C_RESTORE, 0, C_EDITSET, C_DELSET };
+	char lab[6][28];
+	const char *p[6];
+	long row = w->top + (my - w->work.y - w->head_h) / ch;
+	short i, r;
+	if (row < 0 || row >= (long)nsets * 2)
+		return;
+	sets_choose(sets[row >> 1]);
+	for (i = 0; i < 6; i++) {
+		/* '~' greys what can't apply (popup.h) */
+		snprintf(lab[i], sizeof(lab[i]), "%s%s", cmd[i] && !job_can(cmd[i]) ? "~" : "", items[i]);
+		p[i] = lab[i];
+	}
+	r = popup_m(mx, my, p, 6);
+	if (r >= 0 && cmd[r])
+		ui_command(cmd[r]);
+}
+
+static int key(WIN *w, short kstate, short k)
+{
+	short scan = KEY_SCAN(k), n = nsets;
+	int sh = key_shift(kstate, k);
+	(void)w;
+	if (!n)
+		return 0;
+	switch (scan) {
+	case 0x48:	/* up */
+		sets_choose(sets[cur <= 0 ? 0 : sh ? 0 : cur - 1]);
+		return 1;
+	case 0x50:	/* down */
+		sets_choose(sets[cur < 0 ? 0 : sh ? n - 1 : cur + 1 < n ? cur + 1 : n - 1]);
+		return 1;
+	case 0x47:	/* Clr/Home: first, shift: last */
+		sets_choose(sets[sh ? n - 1 : 0]);
+		return 1;
+	case 0x1c:	/* Return: compare */
+	case 0x72:
+		ui_command(C_COMPARE);
+		return 1;
+	case 0x52:	/* Insert: the set's menu (D16) */
+		if (cur >= 0) {
+			long r = (long)cur * 2 - w_sets.top;
+			rclick(&w_sets, w_sets.work.x + 4 * cw, w_sets.work.y + w_sets.head_h + (short)(r < 0 ? 0 : r) * ch + ch / 2);
+		}
+		return 1;
+	}
+	return 0;
+}
+
+/* the sets as store.c has them now (one added, one gone, one edited) */
+void sets_reload(void)
+{
+	if (cur >= nsets)
+		cur = nsets - 1;
+	if (cur < 0 && nsets)
+		cur = 0;
+	w_sets.total = (long)nsets * 2;
+	win_title(&w_sets, "Backup sets");	/* the design's */
+	win_title(&w_files, cur >= 0 ? sets[cur]->name : "");
+	win_sliders(&w_sets);
+	win_redraw(&w_sets, 0);
+	files_show(0, 0);
+	job_info();			/* the info line's count of sets */
+	toolbar_redraw();
+	menu_update();
+}
+
+void sets_init(void)
+{
+	w_sets.pane = 1;
+	w_sets.h = -1;
+	w_sets.draw = draw;
+	w_sets.click = click;
+	w_sets.rclick = rclick;
+	w_sets.key = key;
+	w_sets.head_h = 0;
+	str_copy(w_sets.title, "Backup sets", sizeof(w_sets.title));
+}

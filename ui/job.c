@@ -1,0 +1,277 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 AERA | Erez Yaary */
+/*
+ * job.c - Back up now and Compare from the window: the engine (src/xfer.c)
+ * a step a turn from the event loop, the status line and the family's
+ * progress bar as it goes (guidelines 5.9, 6.3), the alerts and the last
+ * words when it ends (decided 8 Dec 2026), and the info line's Gateway.
+ * Restore comes with its dialog (phase 1, to come).
+ */
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "ui.h"
+#include "conn.h"
+#include "http.h"
+#include "progbar.h"
+#include "util.h"
+#include "../src/plat.h"
+
+int running;
+static short what;			/* C_BACKUP, C_COMPARE */
+static BACKUP job;			/* the job running, or the last Compare's (the right pane shows it) */
+static short have_job;
+static unsigned long started;
+static BSET *job_set;
+
+/* the folders of a set, as the walk takes them */
+static const char *roots[MAXFOLDER];
+
+/* the Gateway answered when last asked: 1 yes, 0 no, -1 not asked */
+static short gate_ok = -1;
+static long gate_bytes;
+
+int job_can(short cmd)
+{
+	BSET *s = sets_chosen();
+	switch (cmd) {
+	case C_STOP: return running;
+	case C_ABOUT: case C_HELP: case C_KEYS: return 1;
+	case C_QUIT: case C_SETTINGS: case C_LOG: case C_NEWSET: return !running;
+	case C_SELALL: return files_selected() >= 0 && have_job && !running && job.compare;
+	case C_EDITSET: case C_DELSET: return !running && s;
+	case C_BACKUP: case C_COMPARE: return !running && s && s->nfolder > 0 && opt.gate[0];
+	case C_RESTORE: return 0;		/* with its dialog, to come */
+	}
+	return 0;
+}
+
+/* the info line: "Gateway: ADDRESS, connected  ·  3 sets  ·  412 MB on the Gateway" (decided 8 Dec 2026) */
+static void info_line(void)
+{
+	char t[160], sz[24];
+	if (!opt.gate[0]) {
+		main_info_line(" Gateway: not set");		/* proposed, 8 Dec 2026 */
+		return;
+	}
+	if (gate_ok == 0) {
+		snprintf(t, sizeof(t), " Gateway: %s, not answering", opt.gate);	/* proposed, 8 Dec 2026 */
+		main_info_line(t);
+		return;
+	}
+	size_str(gate_bytes, sz, sizeof(sz));
+	snprintf(t, sizeof(t), " Gateway: %s%s  \xF9  %d set%s  \xF9  %s on the Gateway", opt.gate,
+		 gate_ok > 0 ? ", connected" : "", nsets, nsets == 1 ? "" : "s", sz);
+	main_info_line(t);
+}
+
+void job_info(void)
+{
+	info_line();
+}
+
+/* one short question to the Gateway: is it there, and what this Atari's sets hold on it (3 s at most) */
+void job_gateway_line(void)
+{
+	char url[200];
+	SBUF body;
+	HTTPREQ q;
+	HTTPRESP rs;
+	char err[100];
+	gate_ok = -1;
+	gate_bytes = 0;
+	info_line();
+	if (!opt.gate[0] || main_h <= 0)
+		return;
+	snprintf(url, sizeof(url), "http://%s:%u/v1/sets", opt.gate, opt.gateport);
+	url_add(url, sizeof(url), "a", opt.atari);
+	memset(&q, 0, sizeof(q));
+	q.url = url;
+	q.flags = HTTP_ANY;
+	q.timeout_ms = 3000;
+	sb_init(&body);
+	busy(1);
+	if (http_request(&q, &body, 1L << 16, &rs, err, sizeof(err)) && rs.status == 200) {
+		/* a line a set: name TAB versions TAB last TAB files TAB bytes */
+		char *p = body.s;
+		gate_ok = 1;
+		while (p && *p) {
+			char *nl = strchr(p, '\n'), *tab = p;
+			short k;
+			for (k = 0; k < 4 && tab; k++)
+				tab = strchr(tab + 1, '\t');
+			if (tab)
+				gate_bytes += strtol(tab + 1, 0, 10);
+			p = nl ? nl + 1 : 0;
+		}
+	} else {
+		gate_ok = 0;
+	}
+	busy(0);
+	conn_stop = 0;
+	sb_free(&body);
+	info_line();
+}
+
+/* the piece a put sends: 8 KB on a 1 MB machine, 32 KB elsewhere (the guidelines' 6.5) */
+static long piece_size(void)
+{
+	long st = (long)Malloc(-1L);
+	return st < 600L * 1024 ? 8192L : 32768L;
+}
+
+void job_start(short cmd)
+{
+	BSET *s = sets_chosen();
+	SCANSET walk;
+	short i;
+	if (!s || running)
+		return;
+	if (have_job) {
+		files_show(0, 0);
+		bk_free(&job);
+		have_job = 0;
+	}
+	for (i = 0; i < s->nfolder; i++)
+		roots[i] = s->folder[i];
+	walk.roots = roots;
+	walk.nroots = s->nfolder;
+	walk.leaveout = s->leaveout;
+	walk.datesize = opt.datesize;
+	if (bk_begin(&job, opt.gate, opt.gateport, opt.atari, s->name, &walk, opt.keep, opt.clearbit,
+		     piece_size())) {
+		alert(1, "[3][Not enough memory for|this set's list of files.][ OK ]");
+		bk_free(&job);
+		return;
+	}
+	job.compare = cmd == C_COMPARE;
+	have_job = 1;
+	job_set = s;
+	what = cmd;
+	running = 1;
+	conn_stop = 0;
+	started = pf_ms();
+	menu_update();
+	toolbar_redraw();
+}
+
+/* the name at the end of a path */
+static const char *base_name(const char *p)
+{
+	const char *b = strrchr(p, '\\');
+	return b ? b + 1 : p;
+}
+
+/* the status line as the job goes: "Backing up Documents: BUDGET.XLS  ·  62%  ·  1 min left" (the design's) */
+static void progress(void)
+{
+	char t[120];
+	short pc = -1;
+	if (job.state <= XS_SCAN) {
+		/* proposed, 8 Dec 2026 */
+		snprintf(t, sizeof(t), " %s %s: %ld folders", what == C_COMPARE ? "Comparing" : "Looking through",
+			 job_set->name, job.scan.folders);
+	} else if (job.state == XS_SEND && job.scan.send_bytes > 0) {
+		long done = job.bytes_sent, all = job.scan.send_bytes;
+		unsigned long ms = pf_ms() - started;
+		char left[24] = "";
+		pc = (short)(done >= all ? PB_FULL : (done >> 6) * PB_FULL / ((all >> 6) + 1));
+		if (done > 0 && ms > 3000) {
+			long secs = (long)(ms / 1000) * (all - done) / done;
+			if (secs >= 90)
+				snprintf(left, sizeof(left), "  \xF9  %ld min left", (secs + 30) / 60);
+			else
+				snprintf(left, sizeof(left), "  \xF9  %ld s left", secs);
+		}
+		snprintf(t, sizeof(t), " Backing up %s: %s  \xF9  %d%%%s", job_set->name,
+			 base_name(job.scan.f[job.fi < job.scan.nf ? job.fi : 0].path), (pc * 100) >> 10, left);
+	} else {
+		snprintf(t, sizeof(t), " Backing up %s", job_set->name);
+	}
+	main_status(t, pc);
+}
+
+/* the job's end: the last words (decided 8 Dec 2026), an alert where it failed */
+static void finished(int r)
+{
+	char t[140], sz[24];
+	running = 0;
+	if (r == 0 && what == C_COMPARE) {
+		snprintf(t, sizeof(t), " Compared %s: %ld new, %ld changed, %ld deleted", job_set->name,
+			 job.scan.count[SM_NEW], job.scan.count[SM_CHANGED], job.scan.count[SM_DELETED]);
+		files_show(&job.scan, &job.man);
+	} else if (r == 0) {
+		size_str(job.bytes_sent, sz, sizeof(sz));
+		snprintf(t, sizeof(t), " Backed up %s: %ld files, %s", job_set->name, job.files_sent, sz);
+		if (job.files_left_out)
+			snprintf(t + strlen(t), sizeof(t) - strlen(t), "; %ld left out (it kept changing)",
+				 job.files_left_out);
+	} else if (job.error == XE_STOPPED) {
+		snprintf(t, sizeof(t), " Backup of %s stopped; what was sent is kept", job_set->name);
+		keys_flush();
+	} else {
+		t[0] = 0;
+	}
+	main_status(t, -1);
+	if (r < 0) {
+		switch (job.error) {
+		case XE_GATE: alert(1, "[3][The Gateway doesn't answer:|is it on?][ OK ]"); break;
+		case XE_FULL: alert(1, "[3][The Gateway's disk is full.|The backup stopped; what|was sent is kept.][ OK ]"); break;
+		case XE_MEMORY: alert(1, "[3][Not enough memory for|this set's list of files.][ OK ]"); break;
+		case XE_REFUSED:
+		case XE_ANSWER: alert(1, "[3][The Gateway refused the|backup:|%s][ OK ]", job.why); break;
+		}
+	}
+	if (what != C_COMPARE) {
+		bk_free(&job);
+		have_job = 0;
+		if (r == 0)
+			job_gateway_line();	/* what the Gateway holds now */
+	}
+	conn_stop = 0;
+	menu_update();
+	toolbar_redraw();
+}
+
+void job_step(void)
+{
+	int r;
+	if (!running)
+		return;
+	r = bk_step(&job);
+	if (r > 0) {
+		progress();
+		return;
+	}
+	finished(r);
+}
+
+void job_stop(void)
+{
+	conn_stop = 1;
+	while (running)
+		job_step();
+}
+
+/* "Back up when EBackup starts" and the sets backed up "at start" (the program's share of phase 1;
+   the accessory's schedule is phase 2's) */
+static short at_start_next = -1;
+
+void job_at_start(void)
+{
+	at_start_next = 0;
+}
+
+/* the next set due at the start, once the job before has ended (main.c's loop asks) */
+int job_start_due(void)
+{
+	while (at_start_next >= 0 && at_start_next < nsets && !running) {
+		BSET *s = sets[at_start_next++];
+		if (opt.atstart || s->when == W_START) {
+			sets_choose(s);
+			job_start(C_BACKUP);
+			return 1;
+		}
+	}
+	return 0;
+}

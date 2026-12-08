@@ -140,6 +140,8 @@ static void set_opt(const char *k, const char *v)
 		opt.atstart = inum(v, 0, 1, 0);
 	else if (!strcmp(k, "askover"))
 		opt.askover = inum(v, 0, 1, 1);
+	else if (!strcmp(k, "sysfsel"))
+		opt.sysfsel = inum(v, 0, 1, 0);
 	else if (!strcmp(k, "gate"))
 		str_copy(opt.gate, v, sizeof(opt.gate));
 	else if (!strcmp(k, "gateport"))
@@ -249,6 +251,8 @@ static void build(SBUF *b)
 		"DATESIZE", "%d", opt.datesize);
 	put_fmt(b, "1 = the sets are backed up when EBackup starts", "ATSTART", "%d", opt.atstart);
 	put_fmt(b, "1 = ask before a restore writes over a file", "ASKOVER", "%d", opt.askover);
+	put_fmt(b, "1 = Add folder... and To a folder... use the system's file selector, 0 = the family's file dialog",
+		"SYSFSEL", "%d", opt.sysfsel);
 	put_str(b, "the Gateway's address (aera-gateway install backup on a Raspberry Pi)", "GATE", opt.gate);
 	put_fmt(b, "the Gateway's port for backups", "GATEPORT", "%u", opt.gateport);
 	put_fmt(b, "1 = write EBACKUP.LOG (Options > Write a log)", "LOG", "%d", opt.log);
@@ -302,6 +306,7 @@ static void settings_sum(unsigned long *sum, long *len)
 	SUM(opt.datesize);
 	SUM(opt.atstart);
 	SUM(opt.askover);
+	SUM(opt.sysfsel);
 	sum_str(opt.gate);
 	SUM(opt.gateport);
 	SUM(opt.log);

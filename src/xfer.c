@@ -339,6 +339,10 @@ int bk_step(BACKUP *b)
 			r = fail(b, XE_MEMORY, 0);
 			break;
 		}
+		if (r == 0 && b->compare) {
+			b->state = XS_DONE;	/* the marks are what Compare wanted */
+			break;
+		}
 		if (r == 0) {
 			if (!(b->skip = calloc(b->scan.nf + 1, 1))) {
 				r = fail(b, XE_MEMORY, 0);

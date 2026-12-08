@@ -56,6 +56,7 @@ typedef struct {
 	short keep;
 	short clearbit;
 	long piece;			/* bytes a put: 8 KB on a 1 MB ST, up to 32 KB elsewhere */
+	short compare;			/* Compare: the last version and the walk, nothing sent */
 	/* where it is */
 	int state;
 	MANIFEST man;			/* the last version */
@@ -81,6 +82,7 @@ typedef struct {
 /* gate: the Gateway's address and port; 0, or XE_MEMORY */
 int  bk_begin(BACKUP *b, const char *gate, unsigned short port, const char *atari, const char *set,
 	      const SCANSET *walk, short keep, short clearbit, long piece);
+/* Compare rather than back up: bk_begin, then b->compare = 1 before the first step */
 /* one step: 1 more to do, 0 done (b->version), -1 failed (b->error) */
 int  bk_step(BACKUP *b);
 void bk_free(BACKUP *b);
