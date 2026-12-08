@@ -316,10 +316,16 @@ def main():
                     break
         else:
             time.sleep(a.wait or 60)
-        time.sleep(3)		# (MiNT's cache written out)
+        time.sleep(3)		# (MiNT's cache written out; ARAnyM then stopped with SIGTERM, below)
     finally:
-        p.kill()
-        p.wait()
+        # SIGTERM first: ARAnyM closes its disk image and writes what it holds; a kill lost the last
+        # directory change (a rename's: pf_save's NAME.INF stayed NAME.IN$, EBackup, 8 Dec 2026)
+        p.terminate()
+        try:
+            p.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
         machines.xvfb_stop(xvfb)
     read_back(img, os.path.join(work, "out"))
     text = r.text()
