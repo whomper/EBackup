@@ -270,8 +270,10 @@ void ui_poll(void)
 }
 
 /* waiting for the network (EFTP's idle): while data moves, GEM gets a turn
-   every 25 ms (50 left an 8 MHz ST's turn at 115 ms with the answer's own
-   work after the wait, 8 Dec 2026); when nothing moves, a short pause */
+   every 25 ms on a 68000 (50 left an 8 MHz ST's turn at 115 ms with the
+   answer's own work after the wait, 8 Dec 2026), every 10 on a 68020 or
+   better (its turns have 50 ms, guidelines 2.2); when nothing moves, a
+   short pause */
 static long idle_seen = -1;
 static unsigned long moved_at, gem_at;
 
@@ -286,7 +288,10 @@ static void idle(void)
 		moved_at = now;
 	}
 	if (now - moved_at < 500) {
-		if (now - gem_at < 25) {
+		static short gap = -1;
+		if (gap < 0)	/* a 68000 or the CPU's _CPU cookie: 0 on a plain ST */
+			gap = get_cookie(0x5F435055L) >= 20 ? 10 : 25;
+		if (now - gem_at < (unsigned long)gap) {
 			while (pf_ms() == now)
 				;
 			return;

@@ -166,6 +166,8 @@ void job_start(short cmd)
 		return;
 	}
 	job.compare = cmd == C_COMPARE;
+	/* a piece read a part a step: 4 KB on a 68000, 16 KB on a 68020 or better (a step within a job's turn) */
+	job.read_step = get_cookie(0x5F435055L) >= 20 ? 16384L : 4096L;
 	have_job = 1;
 	job_set = s;
 	what = cmd;
@@ -275,11 +277,11 @@ static void finished(int r)
 	main_status(t, -1);
 	{
 		/* for the rigs (NATFEATS=1 alone, guidelines 6.5): how it ended */
-		char n[200];
-		snprintf(n, sizeof(n), "EBACKUP job %s r=%d error=%d sent=%ld left=%ld new=%ld changed=%ld same=%ld deleted=%ld|%s\n",
-			 what == C_COMPARE ? "compare" : "backup", r, job.error, job.files_sent, job.files_left_out,
-			 job.scan.count[SM_NEW], job.scan.count[SM_CHANGED], job.scan.count[SM_SAME],
-			 job.scan.count[SM_DELETED], t);
+		char n[320];
+		snprintf(n, sizeof(n), "EBACKUP job %s r=%d error=%d sent=%ld left=%ld new=%ld changed=%ld same=%ld deleted=%ld "
+			 "bytes=%ld ms=%lu|%s\n", what == C_COMPARE ? "compare" : "backup", r, job.error, job.files_sent,
+			 job.files_left_out, job.scan.count[SM_NEW], job.scan.count[SM_CHANGED], job.scan.count[SM_SAME],
+			 job.scan.count[SM_DELETED], job.bytes_sent, pf_ms() - started, t);
 		nf_debug(n);
 	}
 	if (r < 0) {

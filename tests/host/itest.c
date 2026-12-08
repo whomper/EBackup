@@ -26,12 +26,14 @@ static unsigned short port;
 static const char *store;
 static const char *roots[] = { "C:\\DOCS", "C:\\*.ACC" };
 static SCANSET walk = { roots, 2, "*.BAK", 1 };
+static long read_step;			/* the next backups' read_step (0: a piece a step) */
 
 /* a backup run to its end (or stop_after steps): its result, b kept for the checks */
 static int backup(BACKUP *b, const char *set, short clearbit, long piece, int stop_after)
 {
 	int r, steps = 0;
 	CHECK(bk_begin(b, "127.0.0.1", port, "Falcon", set, &walk, 3, clearbit, piece) == 0);
+	b->read_step = read_step;
 	while ((r = bk_step(b)) > 0)
 		if (++steps == stop_after)
 			return 2;
@@ -229,10 +231,13 @@ int main(int argc, char **argv)
 		bk_free(&b);
 	}
 
-	/* 7. "Clear the archive bit" off: the bits stay */
+	/* 7. "Clear the archive bit" off: the bits stay; a piece read 5000 bytes a step (the UI's read_step) */
 	files();
+	read_step = 5000;
 	CHECK(backup(&b, "KeepBits", 0, 32768, 0) == 0 && b.files_sent == 5);
 	CHECK(fake_find("C:\\DOCS\\BUDGET.XLS")->attr & FA_ARCH);
+	CHECK(same_bytes("KeepBits", b.version, "C:\\DOCS\\BUDGET.XLS"));
+	read_step = 0;
 	bk_free(&b);
 
 	/* 8. a file the Gateway has in no version (the versions removed by hand): sent when commit says so */

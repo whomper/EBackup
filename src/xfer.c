@@ -172,14 +172,23 @@ static int send_piece(BACKUP *b, SBUF *ans)
 		n = b->piece;
 	last = b->off + n >= f->size;
 	if (!b->have) {
-		/* a step for the disk, the next for the Gateway: the two in one took an 8 MHz ST over a job's
-		   100 ms (8 Dec 2026) */
-		r = n ? fs_read(f->path, b->off, b->buf, n) : 0;
-		if (r != n) {				/* shorter, or gone: it changed */
+		/* steps for the disk, the next for the Gateway: the two in one took an 8 MHz ST over a job's
+		   100 ms; and the piece read read_step bytes a step, its CRC with them (32 KB in one step took a
+		   stock Falcon 105-155 ms, 8 Dec 2026) */
+		long want = n - b->rd;
+		if (b->read_step > 0 && want > b->read_step)
+			want = b->read_step;
+		r = want ? fs_read(f->path, b->off + b->rd, b->buf + b->rd, want) : 0;
+		if (r != want) {			/* shorter, or gone: it changed */
+			b->rd = 0;
 			again(b);
 			return 1;
 		}
-		b->crc = crc32_update(b->crc, b->buf, n);
+		b->crc = crc32_update(b->crc, b->buf + b->rd, want);
+		b->rd += want;
+		if (b->rd < n)
+			return 1;
+		b->rd = 0;
 		if (last) {
 			FSENT now;
 			if (fs_stat(f->path, &now) < 0 || now.size != f->size || now.date != f->date ||

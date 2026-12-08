@@ -67,6 +67,8 @@ typedef struct {
 	unsigned long crc;		/* of what was sent of it */
 	short tries;			/* reads of this file begun (a file that changes: twice) */
 	short have;			/* the piece read and checked, or the list's part made: sent at the next step */
+	long rd;			/* how much of the piece is read so far */
+	long read_step;			/* the most a step reads of it (0: the whole piece; the UI's, by the CPU) */
 	char *list;			/* the list's part made (send_list), its length */
 	long list_len;
 	short list_first;		/* that part is the list's first */
