@@ -206,7 +206,12 @@ class Run:
         return path
 
     def at(self, x, y):
+        """the pointer to (x, y): ARAnyM takes the host's pointer as moves, and the first move into its
+        window is lost, so it is moved a pixel off first and then to the place (a click with the pointer
+        left where it was opened nothing: EBackup, 8 Dec 2026)"""
         self.window()
+        self.x("mousemove", "--window", self.win, int(x) + 1, int(y) + 1)
+        time.sleep(0.1)
         self.x("mousemove", "--window", self.win, x, y)
 
     def step(self, s):
@@ -224,7 +229,11 @@ class Run:
             self.at(w[1], w[2])
             time.sleep(0.2)
             b = "3" if op == "rclick" else "1"
-            self.x("click", "--repeat", "2" if op == "dclick" else "1", "--delay", "120", b)
+            for i in range(2 if op == "dclick" else 1):
+                self.x("mousedown", b)	# held long enough for the AES to see it pressed
+                time.sleep(0.08)
+                self.x("mouseup", b)
+                time.sleep(0.12)
         elif op == "drag":
             self.at(w[1], w[2])
             time.sleep(0.2)
