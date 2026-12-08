@@ -1,0 +1,104 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 AERA | Erez Yaary */
+/*
+ * scan.h - a backup set's folders walked in steps, each file marked New,
+ * Changed, Same or Deleted against the set's last version (manifest.h).
+ * Back up now and Compare both start with it: Compare shows the marks,
+ * a backup sends the New and Changed files.
+ *
+ * A file is Changed when its archive bit is set, or (with "Also compare
+ * date and size") its date, time or size differs from the last backup's
+ * (decided 8 Dec 2026). TOS sets the bit when a file is made or written
+ * in place (tests/hatari/archbit.py); the date and size catch what has no
+ * bit: MiNT's ext2, Hatari's emulated drive, EmuTOS's write-only writes.
+ *
+ * The engine of phase 1 and of phase 2's accessory, so (guidelines 2.2):
+ * - scan_step() does one folder: its listing read whole, in one go
+ *   (fs_list: Fsfirst/Fsnext with the engine's own DTA), then its entries
+ *   marked; a folder is never left half read across an event call, and no
+ *   file is opened;
+ * - its memory is malloc'ed (an accessory's comes from its own heap), the
+ *   paths in blocks of 8 KB, never a malloc a file (guidelines, Speed);
+ * - no GEM here: built for this computer too (tests/host).
+ */
+#ifndef EB_SCAN_H
+#define EB_SCAN_H
+
+#include "manifest.h"
+
+/* one entry of a folder, as fs_list hands it */
+typedef struct {
+	const char *name;
+	long size;
+	unsigned short date, time;
+	unsigned char attr;		/* FA_*: 0x10 a folder, 0x20 the archive bit */
+} FSENT;
+
+#define FA_RDONLY 0x01
+#define FA_HIDDEN 0x02
+#define FA_SYSTEM 0x04
+#define FA_VOLUME 0x08
+#define FA_DIR    0x10
+#define FA_ARCH   0x20
+
+/* the machine's side (atari/fs_tos.c; tests/host/fakefs.c): a folder's
+   entries, "." and ".." and the volume label left out, each to fn (which
+   gives 0 to go on). 0, or < 0 when the folder can't be read */
+int fs_list(const char *dir, int (*fn)(void *u, const FSENT *e), void *u);
+
+/* the marks */
+#define SM_SAME    0
+#define SM_NEW     1
+#define SM_CHANGED 2
+#define SM_DELETED 3
+
+typedef struct {
+	char *path;			/* C:\DOCS\LETTER.TXT */
+	long size;
+	unsigned short date, time;
+	unsigned char attr;
+	unsigned char mark;		/* SM_* */
+} SFILE;
+
+/* how a set is walked: its roots ("C:\DOCS", a folder and everything in
+   it; "C:\*.ACC", the files a mask takes in that folder alone) and what is
+   left out ("*.BAK *.TMP": names of files and folders) */
+typedef struct {
+	const char *const *roots;
+	int nroots;
+	const char *leaveout;
+	int datesize;			/* "Also compare date and size" */
+} SCANSET;
+
+typedef struct {
+	SCANSET set;
+	MANIFEST *man;			/* the last version (empty: every file New) */
+	char **stack;			/* folders still to read */
+	int nstack, capstack;
+	const char *mask;		/* the current root's file mask, or 0 */
+	int root;			/* the next root to start */
+	SFILE *f;			/* every file found, in the order found */
+	long nf, capf;
+	long count[4];			/* files by mark (Deleted: in the manifest, not found) */
+	long send_bytes;		/* the New and Changed files' sizes */
+	long folders;			/* folders read */
+	long unread;			/* folders that couldn't be read (a drive gone) */
+	char last_unread[160];		/* the last of them */
+	void *pool;			/* the paths' blocks, each starting with the one before */
+	char *at;			/* where the next path goes in the newest */
+	long left;			/* bytes free there */
+	int done;
+	int error;			/* SE_*: why scan_step gave -1 */
+} SCAN;
+
+#define SE_MEMORY 1			/* the UI says it in its words */
+
+void scan_begin(SCAN *s, const SCANSET *set, MANIFEST *man);
+/* one folder: 1 more to do, 0 done (the Deleted counted), -1 failed (error) */
+int  scan_step(SCAN *s);
+void scan_free(SCAN *s);
+
+/* a file's mark, against its entry in the last version (0: none) */
+int  scan_mark(const SCANSET *set, const MENT *m, const FSENT *e);
+
+#endif

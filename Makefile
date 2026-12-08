@@ -34,13 +34,13 @@ LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/ata
 
 # the engine (src/, no GEM: also built for this computer), the Atari runtime
 # and the GEM side; the lists grow with phase 1
-CORE    :=
-ATARI   := libc tos gem
+CORE    := manifest scan util dirlist
+ATARI   := libc tos gem fs_tos
 UI      := main cpucheck
 
 OBJDIR  := build
 OBJS    := $(OBJDIR)/crt0.o $(OBJDIR)/nf.o $(addprefix $(OBJDIR)/,$(addsuffix .o,$(CORE) $(ATARI) $(UI)))
-HDRS    := $(wildcard src/*.h ui/*.h common/src/*.h common/atari/*.h common/atari/include/*.h common/ui/*.h)
+HDRS    := $(wildcard src/*.h atari/*.h ui/*.h common/src/*.h common/atari/*.h common/atari/include/*.h common/ui/*.h)
 
 all: binary/ebackup.prg
 
@@ -67,6 +67,8 @@ $(OBJDIR)/%.o: ui/%.c $(HDRS) | $(OBJDIR)
 	$(CC) $(CFLAGS) -c -o $@ $<
 $(OBJDIR)/%.o: common/src/%.c $(HDRS) | $(OBJDIR)
 	$(CC) $(CFLAGS) -c -o $@ $<
+$(OBJDIR)/%.o: atari/%.c $(HDRS) | $(OBJDIR)
+	$(CC) $(CFLAGS) -c -o $@ $<
 $(OBJDIR)/%.o: common/atari/%.c $(HDRS) | $(OBJDIR)
 	$(CC) $(CFLAGS) -c -o $@ $<
 $(OBJDIR)/%.o: common/ui/%.c $(HDRS) | $(OBJDIR)
@@ -84,11 +86,21 @@ $(OBJDIR)/archbit.prg: tests/atari/archbit.c $(OBJDIR)/crt0.o $(OBJDIR)/nf.o $(O
 		$(OBJDIR)/tos.o $(OBJDIR)/libc.o $(OBJDIR)/nf.o -lgcc
 	python3 common/tools/elf2tos.py $(OBJDIR)/archbit.elf $@
 
-# what make test runs: backupgate's tests, and where the cross compiler is
+# the engine on this computer, under AddressSanitizer: src/ and the
+# common/src files it takes, against tests/host/fakefs.c's file system
+HOSTCC     ?= cc
+HOSTCFLAGS := -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare \
+              -Isrc -Icommon/src -Itests/host -fsanitize=address,undefined
+HOSTSRC    := $(foreach m,$(CORE),$(firstword $(wildcard src/$(m).c common/src/$(m).c))) tests/host/fakefs.c
+$(OBJDIR)/unit: tests/host/unit.c $(HOSTSRC) $(HDRS) tests/host/fakefs.h | $(OBJDIR)
+	$(HOSTCC) $(HOSTCFLAGS) -o $@ tests/host/unit.c $(HOSTSRC)
+
+# what make test runs: the engine's tests, backupgate's tests, and where the cross compiler is
 # here, the 68000 build checked for odd word and long accesses (common's
 # oddaccess.py). It needs no cross compiler (CI's test job has none; its
 # Atari build job builds the program)
-test: gatetest
+test: $(OBJDIR)/unit gatetest
+	$(OBJDIR)/unit
 	@if command -v $(CC) >/dev/null 2>&1; then \
 	  $(MAKE) --no-print-directory binary/ebackup.prg && python3 common/tools/oddaccess.py $(OBJDIR)/ebackup.elf; \
 	else echo "no $(CC) here: the 68000 checks are the Atari build's"; fi
