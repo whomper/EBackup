@@ -144,6 +144,8 @@ int  job_can(short cmd);		/* the command can start (no job running, a set chosen
 void job_start(short cmd);		/* C_BACKUP, C_COMPARE */
 void job_step(void);			/* the main loop's turn, while running */
 void job_stop(void);			/* stopped, run to its end */
+int  job_remote(void);			/* the job running is EBACKUP.ACC's (ebtwin.h): its EB_STATE drives it */
+int  job_message(const short *msg);	/* an EB_STATE (1: taken), from the main loop */
 void job_gateway_line(void);		/* the info line: the Gateway asked (3 s at most) */
 void job_about_line(char *out, int n);	/* "3 sets  ·  412 MB on the Gateway" */
 short job_percent(void);		/* the job running's per cent, -1 none */
@@ -155,10 +157,7 @@ void job_restore(BSET *s, const char *where);	/* run it ("Restored 3 files to WH
 /* a set's request url: the Gateway's (http://ADDRESS:PORT/v1/WHAT) or its folder's on a drive
    (file:D:\BACKUP/v1/WHAT, src/localgate.h), a and s added */
 void set_url(const BSET *s, const char *what, char *url, long size);
-/* where a set's backups are, for an alert: "the Gateway", or its folder ("D:\BACKUP\", shortened to fit) */
-const char *set_where(const BSET *s);
-/* the alert when that place doesn't answer (the Gateway off, a drive gone) */
-void where_alert(const BSET *s);
+#include "ebwords.h"
 void restore_start(void);		/* Restore...: what is chosen, its versions, the dialog */
 
 /* dialogs (dialogs.c) */

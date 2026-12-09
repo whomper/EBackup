@@ -16,10 +16,13 @@
  * - the backup engine (src/: xfer.c, localgate.c) a step at a time, in
  *   slices between event calls, only while the mouse and keys rest
  *   (bgwork.c), and no file open across an event call (the engine's own);
- * - while EBACKUP.PRG runs it stands aside (twin.c: the program answers
- *   TWIN_ASK through av_message): the program backs up, and writes each
- *   set's last backup (LAST=) the schedule counts from; once it has ended,
- *   EBACKUP.INF is read again.
+ * - on plain TOS, while EBACKUP.PRG runs it stands aside (twin.c: the
+ *   program answers TWIN_ASK through av_message): the program backs up, and
+ *   writes each set's last backup (LAST=) the schedule counts from; once it
+ *   has ended, EBACKUP.INF is read again;
+ * - where the system multitasks (MagiC, MiNT with XaAES or N.AES) it backs up
+ *   alongside everything, the program included: the program hands it Back
+ *   up now and shows its backups (ebtwin.h: EB_RUN, EB_STATE, EB_STOP).
  * One EBACKUP.INF in the boot drive's root (6.1), read and written as the
  * program does (src/store.c).
  *
@@ -52,6 +55,8 @@
 #include "../src/plat.h"
 #include "../src/sched.h"
 #include "../src/localgate.h"
+#include "ebtwin.h"
+#include "ebwords.h"
 
 short vdi_h, cw, ch, scr_w, scr_h, desk_x, desk_y, desk_w, desk_h, planes, gl_wchar, gl_hchar, ap_id;
 extern short _is_acc;		/* crt0.S */
@@ -72,6 +77,11 @@ static long tried[MAXSET];		/* a backup that failed: the schedule counts from it
 static short prg_ran;			/* EBACKUP.PRG was seen busy_job */
 static short reread = 1;		/* EBACKUP.INF to be looked at again */
 static short asked = -1;		/* Back up now: the set (sets[] index) to do first, -1 none */
+static short par;			/* the system multitasks: alongside the program (ebtwin.h) */
+static short handed;			/* the job running was the program's Back up now: its alerts as the program's */
+static short prg_ap = -1;		/* the program the job's EB_STATE goes to, -1 none */
+static unsigned long state_at;		/* its last EB_STATE */
+static short opened_once;		/* the user opened the window or asked: work may begin */
 
 /* the last backup's words for the window, and a failure not yet shown */
 static char last_line[80], last_detail[80];
@@ -378,7 +388,8 @@ static const char *xe_words(const BSET *s, int error)
 	return "refused";
 }
 
-static void begin(short k)
+/* a set's backup begun: 0, else the XE_ error it couldn't begin with */
+static int begin(short k)
 {
 	static const char *roots[MAXFOLDER];
 	static char skip[FOLDERLEN];
@@ -403,14 +414,14 @@ static void begin(short k)
 	if (!s->dest[0] && !opt.gate[0]) {
 		started[k] = 1;		/* nowhere to back it up: at its next time, not at once */
 		tried[k] = now_min();
-		return;
+		return XE_GATE;
 	}
 	if (bk_begin(&job, base, port, opt.atari, s->name, &walk, opt.keep, opt.clearbit, 8192L)) {
 		bk_free(&job);
 		mem_short();
 		started[k] = 1;
 		tried[k] = now_min();
-		return;
+		return XE_MEMORY;
 	}
 	job.read_step = fast ? 4096L : 2048L;
 	eb_slice_ms = fast ? 20 : 40;
@@ -419,25 +430,135 @@ static void begin(short k)
 	str_copy(job_name, s->name, sizeof(job_name));
 	{
 		char t[80];
-		snprintf(t, sizeof(t), "EBACKUPACC begins %s", s->name);
+		snprintf(t, sizeof(t), "EBACKUPACC begins %s%s", s->name, handed ? " (asked by EBackup)" : "");
 		pf_debug(t);
 	}
+	state_at = 0;
+	return 0;
+}
+
+/* ---------------- the program alongside (ebtwin.h) ---------------- */
+
+/* the program twin.c found, where the system multitasks: -1 none */
+static short prg_id(void)
+{
+	return par ? twin_prg() : -1;
+}
+
+static void post_state(short k, short st, short a, short b, short c, short d)
+{
+	short m[8];
+	if (prg_ap < 0 || prg_ap != prg_id())
+		return;
+	m[0] = EB_STATE;
+	m[1] = ap_id;
+	m[2] = 0;
+	m[3] = (short)((k << 8) | st);
+	m[4] = a;
+	m[5] = b;
+	m[6] = c;
+	m[7] = d;
+	appl_write(prg_ap, 16, m);
+}
+
+static short job_place(void)
+{
+	short k;
+	for (k = 0; k < nsets && sets[k] != job_set; k++)
+		;
+	return k;
+}
+
+/* the job running, every second, to the program where it runs alongside (it shows the job) */
+static void tell_running(void)
+{
+	unsigned long now = pf_ms();
+	long all, done, pm;
+	if (!busy_job || (state_at && now - state_at < EB_STATE_MS))
+		return;
+	state_at = now;
+	if (prg_ap < 0 && (prg_ap = prg_id()) < 0)
+		return;
+	all = (long)job.scan.send_bytes;
+	done = (long)job.bytes_sent;
+	pm = job.state < XS_SEND || all <= 0 ? 0 : done / (all / 1000 + 1);
+	post_state(job_place(), EBS_RUN, (short)(pm > 1000 ? 1000 : pm), 0, 0, 0);
+}
+
+/* the job's end, to the program: the set's place in the list as it was, its files and KB */
+static void tell_end(short k, short st, int error)
+{
+	unsigned long kb = (unsigned long)job.bytes_sent >> 10;
+	if (prg_ap < 0 && (prg_ap = prg_id()) < 0)
+		return;
+	if (st == EBS_FAILED)
+		post_state(k, st, (short)error, 0, (short)(kb >> 16), (short)kb);
+	else
+		post_state(k, st, (short)((unsigned long)job.files_sent >> 16), (short)job.files_sent, (short)(kb >> 16),
+			   (short)kb);
+}
+
+/* the program's EB_RUN and EB_STOP (only from the program twin.c found): 1 taken */
+static int prg_message(const short *msg)
+{
+	short k;
+	int e;
+	if (msg[0] != EB_RUN && msg[0] != EB_STOP)
+		return 0;
+	if (msg[1] != prg_id())
+		return 1;
+	prg_ap = msg[1];
+	if (msg[0] == EB_STOP) {
+		if (busy_job)
+			conn_stop = 1;
+		return 1;
+	}
+	opened_once = 1;
+	if (busy_job) {
+		state_at = 0;		/* busy with another: its EB_STATE at once, the program shows that one */
+		tell_running();
+		return 1;
+	}
+	settings();			/* the sets as the program saved them */
+	k = msg[3];
+	if (k < 0 || k >= nsets) {
+		post_state(k < 0 ? 0 : k, EBS_FAILED, XE_REFUSED, 0, 0, 0);
+		return 1;
+	}
+	handed = 1;
+	if ((e = begin(k)) != 0) {
+		post_state(k, EBS_FAILED, (short)e, 0, 0, 0);
+		backup_alert(sets[k], e, "");
+		handed = 0;
+		return 1;
+	}
+	tell_running();
+	return 1;
 }
 
 static void finished(int r)
 {
 	char sz[24];
 	long now = now_min();
-	short k;
+	short k, was_handed = handed;
 	busy_job = 0;
-	for (k = 0; k < nsets && sets[k] != job_set; k++)
-		;
+	handed = 0;
+	k = job_place();
+	tell_end(k, r == 0 ? EBS_DONE : job.error == XE_STOPPED ? EBS_STOPPED : EBS_FAILED, job.error);
 	if (k < nsets) {
 		started[k] = 1;
 		tried[k] = r == 0 ? 0 : now;
 	}
 	if (r == 0) {
-		job_set->last = now;
+		/* EBACKUP.INF as it is now (the program may have saved it meanwhile), then LAST= */
+		settings();
+		for (k = 0; k < nsets && strcmp(sets[k]->name, job_name); k++)
+			;
+		if (k < nsets) {
+			sets[k]->last = now;
+			started[k] = 1;
+			tried[k] = 0;
+		}
 		size_str((long)job.bytes_sent, sz, sizeof(sz));
 		snprintf(last_line, sizeof(last_line), "Last: %s, today %02d:%02d", job_name, (int)(now % 1440L / 60),
 			 (int)(now % 60L));
@@ -451,7 +572,9 @@ static void finished(int r)
 		snprintf(last_detail, sizeof(last_detail), "  %s", xe_words(job_set, job.error));
 		if (job.error == XE_MEMORY)
 			mem_short();
-		if (job.error != XE_STOPPED) {
+		if (was_handed)
+			backup_alert(job_set, job.error, job.why);	/* asked for from EBackup: its alerts */
+		else if (job.error != XE_STOPPED) {
 			/* shown once: a notification where there is one (MiNT with XaAES or N.AES), else at the
 			   next opening (the design's) */
 			snprintf(told, sizeof(told), "The backup of %s|wasn't done: %s.", job_name, xe_words(job_set, job.error));
@@ -468,6 +591,7 @@ static void finished(int r)
 	bk_free(&job);
 	job_set = 0;
 	conn_stop = 0;
+	prg_ap = -1;
 }
 
 /* a slice of the job; 0 when it ended */
@@ -486,12 +610,6 @@ static int step(void)
    by side, or an AV desktop); elsewhere the window says to start it */
 #define AV_STARTPROG	0x4722
 
-static int multitasking(void)
-{
-	return get_cookie(0x4D616758L) != 0 ||				/* MagX */
-	       (get_cookie(0x4D694E54L) != 0 && aes_version() >= 0x0400);	/* MiNT */
-}
-
 static short av_desktop(void)
 {
 	static const char *const names[] = { "THING   ", "TERADESK", "GEMINI  ", "JINNEE  " };
@@ -504,13 +622,13 @@ static short av_desktop(void)
 
 static int can_start(void)
 {
-	return opt.program[0] && (multitasking() || av_desktop() >= 0);
+	return opt.program[0] && (eb_parallel() || av_desktop() >= 0);
 }
 
 static void start_program(void)
 {
 	static char prg[160], tail[2];
-	short desk = multitasking() ? -1 : av_desktop();
+	short desk = eb_parallel() ? -1 : av_desktop();
 	char *e;
 	str_copy(prg, opt.program, sizeof(prg));
 	if (!pf_exists(prg)) {
@@ -552,6 +670,7 @@ static void opened(void)
 	short o_now, o_stop, o_open, o_ok, o_bar = -1, r, k;
 	long when;
 	pf_debug("EBACKUPACC opened");
+	opened_once = 1;
 	bg_opened();
 	settings();
 	if (told[0]) {
@@ -621,6 +740,7 @@ static void opened(void)
 	} else if (r == o_now && !busy_job) {
 		/* the set due next, or the first set: now, in the background */
 		asked = k >= 0 ? k : 0;
+		opened_once = 1;
 		bg_opened();
 	} else if (r == o_open)
 		start_program();
@@ -668,6 +788,15 @@ const char cpu_cf_alert[] = "[3][EBACKUP.ACC is for the ST,|TT and Falcon. On th
 const char cpu_cf_acc_alert[] = "[3][EBACKUP.ACC is for the ST,|TT and Falcon. On the FireBee,|install EBackup's FireBee|package.][ OK ]";
 #endif
 
+/* work may run now: as bgwork says on plain TOS; where the system multitasks once the minute after the start
+   has passed (or the user asked), whatever the program in front does */
+static int may_work(void)
+{
+	if (!par)
+		return bg_may_work();
+	return opened_once || pf_ms() >= (unsigned long)BG_QUIET * 1000UL;
+}
+
 int app_main(void)
 {
 	short msg[8];
@@ -710,13 +839,15 @@ int app_main(void)
 	}
 	acc_memory(memkb, heapkb);
 	bg_init(BG_QUIET);
+	par = (short)eb_parallel();
 
 	for (;;) {
 		short which, pending, prg;
 		pending = (short)(busy_job || reread || due_set() >= 0);
-		which = evnt_multi_(MU_MESAG | MU_TIMER, 0, 0, 0, bg_timer(pending, 30000), msg, &ev);
+		which = evnt_multi_(MU_MESAG | MU_TIMER, 0, 0, 0,
+				    par && pending && may_work() ? BG_PACE : bg_timer(pending, 30000), msg, &ev);
 		bg_tick();
-		if ((which & MU_MESAG) && notify_message(msg))
+		if ((which & MU_MESAG) && (notify_message(msg) || prg_message(msg)))
 			which &= ~MU_MESAG;
 		if (which & MU_MESAG) {
 			const char *va;
@@ -734,15 +865,17 @@ int app_main(void)
 				break;
 			}
 		}
-		/* EBackup backs up while it runs; once it has ended, its sets and their LAST= are read again */
-		prg = twin_prg() >= 0;
+		/* on plain TOS EBackup backs up while it runs; once it has ended, its sets and their LAST= are read
+		   again. Where the system multitasks the two run alongside: the program hands its backups here */
+		prg = !par && twin_prg() >= 0;
 		if (prg)
 			prg_ran = 1;
 		else if (prg_ran) {
 			prg_ran = 0;
 			reread = 1;
 		}
-		if (prg || !bg_may_work())
+		tell_running();
+		if (prg || !may_work())
 			continue;
 		bg_begin();
 		if (reread) {

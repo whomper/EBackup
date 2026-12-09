@@ -187,7 +187,7 @@ static unsigned long esc_quiet_until;
 
 static void handle_poll_event(short which, short *msg, AEVENT *ev)
 {
-	if ((which & MU_MESAG) && notify_message(msg))
+	if ((which & MU_MESAG) && (notify_message(msg) || job_message(msg)))
 		which &= ~MU_MESAG;
 	if (which & MU_MESAG) {
 		switch (msg[0]) {
@@ -632,7 +632,8 @@ int app_main(void)
 		main_badge_now();
 		/* while a job runs, or a drawing waits for its turn, no wait: it comes in the next turn */
 		which = evnt_multi_(MU_MESAG | MU_KEYBD | MU_BUTTON | MU_TIMER | MU_M1, 0x101, 3, 0,
-				    running || toolbar_pending() || files_pending() ? 0 : tip_wait(1000), msg, &ev);
+				    (running && !job_remote()) || toolbar_pending() || files_pending() ? 0 :
+				    job_remote() ? 250 : tip_wait(1000), msg, &ev);
 		aes_profile_tag((which & MU_MESAG) ? (msg[0] == WM_REDRAW ? "redraw" : msg[0] == MN_SELECTED ?
 				"menu" : "message") : (which & MU_KEYBD) ? "key" : (which & MU_BUTTON) ? "click" :
 				(which & MU_M1) ? "hover" : running ? "job" : "timer");
@@ -642,7 +643,7 @@ int app_main(void)
 			win_hover(hover_x, hover_y);
 		}
 		tip_tick(which, main_iconified ? -1 : hover_x, hover_y, win_tip);
-		if ((which & MU_MESAG) && notify_message(msg))
+		if ((which & MU_MESAG) && (notify_message(msg) || job_message(msg)))
 			which &= ~MU_MESAG;
 		if (which & MU_MESAG) {
 			const char *va;

@@ -17,6 +17,7 @@
 #include "sched.h"
 #include "progbar.h"
 #include "util.h"
+#include "ebtwin.h"
 #include "../src/plat.h"
 
 int running;
@@ -151,6 +152,176 @@ static long piece_size(void)
 	return st < 600L * 1024 ? 8192L : 32768L;
 }
 
+/* ---------------- the accessory's backups (ebtwin.h) ---------------- */
+
+static short counts_due, gateway_due, show_due;
+
+static short acc_job;			/* the backup running is EBACKUP.ACC's: its EB_STATE drives the line */
+static short acc_ap = -1;		/* its ap_id */
+static short acc_stop_sent;
+static unsigned long acc_heard;	/* its last EB_STATE */
+static void tried_set(const BSET *s, long at);
+
+/* EBACKUP.ACC where it backs up alongside (a multitasking system): its ap_id, else -1. The AES knows it by
+   its file's name, the program's too ("EBACKUP"): the accessory of that name appl_search lists */
+static short acc_find(void)
+{
+	short id, type, mode = APP_FIRST, i;
+	char n[10];
+	if (!eb_parallel())
+		return -1;
+	memset(n, 0, sizeof(n));
+	while (appl_search(mode, n, &type, &id)) {
+		mode = APP_NEXT;
+		for (i = 0; i < 8 && n[i] && n[i] != ' '; i++)
+			n[i] = (char)(n[i] >= 'a' && n[i] <= 'z' ? n[i] - 32 : n[i]);
+		n[i] = 0;
+		if (id != ap_id && (type & APP_ACCESSORY) && !strcmp(n, "EBACKUP"))
+			return id;
+		memset(n, 0, sizeof(n));
+	}
+	return -1;
+}
+
+static void acc_post(short type, short a)
+{
+	short m[8];
+	memset(m, 0, sizeof(m));
+	m[0] = type;
+	m[1] = ap_id;
+	m[3] = a;
+	appl_write(acc_ap, 16, m);
+}
+
+static short set_place(const BSET *s)
+{
+	short i;
+	for (i = 0; i < nsets && sets[i] != s; i++)
+		;
+	return i < nsets ? i : -1;
+}
+
+/* the job as the accessory's: the menus as for any job, the line from its EB_STATE */
+static void acc_adopt(BSET *s)
+{
+	char t[100];
+	what = C_BACKUP;
+	job_set = s;
+	running = 1;
+	acc_job = 1;
+	acc_stop_sent = 0;
+	acc_heard = pf_ms();
+	last_pc = -1;
+	snprintf(t, sizeof(t), " Backing up %s in E-Backup", s->name);
+	main_status(t, -1);
+	menu_update();
+}
+
+/* Back up now where EBACKUP.ACC runs alongside: handed to it (decided 8 Dec 2026), 1 when it was */
+static int acc_hand(BSET *s)
+{
+	short k = set_place(s);
+	if (k < 0 || (acc_ap = acc_find()) < 0)
+		return 0;
+	store_save();		/* the set as the program has it: the accessory reads EBACKUP.INF again */
+	acc_post(EB_RUN, k);
+	acc_adopt(s);
+	return 1;
+}
+
+int job_remote(void)
+{
+	return running && acc_job;
+}
+
+/* the accessory gone quiet (5 s) or gone: the job taken back, the set still due */
+static void acc_lost(void)
+{
+	char t[100];
+	running = 0;
+	acc_job = 0;
+	snprintf(t, sizeof(t), " E-Backup stopped answering; %s stays due", job_set->name);
+	main_status(t, -1);
+	nf_debug("EBACKUP acc lost\n");
+	conn_stop = 0;
+	menu_update();
+}
+
+static void acc_step(void)
+{
+	if (conn_stop && !acc_stop_sent) {
+		acc_stop_sent = 1;
+		acc_post(EB_STOP, 0);
+	}
+	if (pf_ms() - acc_heard >= EB_HEARD_MS || acc_find() != acc_ap)
+		acc_lost();
+}
+
+int job_message(const short *msg)
+{
+	short k, st;
+	char t[140], sz[24];
+	unsigned long files, kb;
+	if (msg[0] != EB_STATE)
+		return 0;
+	if (msg[1] != acc_find())
+		return 1;		/* only from the twin found */
+	k = (short)((unsigned short)msg[3] >> 8);
+	st = msg[3] & 0xFF;
+	if (k >= nsets)
+		return 1;
+	files = ((unsigned long)(unsigned short)msg[4] << 16) | (unsigned short)msg[5];
+	kb = ((unsigned long)(unsigned short)msg[6] << 16) | (unsigned short)msg[7];
+	if (st != EBS_RUN) {
+		/* its end: LAST= the accessory wrote, so that the program's own save keeps it */
+		PFTIME now;
+		pf_now(&now);
+		if (st == EBS_DONE) {
+			sets[k]->last = sched_minutes(&now);
+			tried_set(sets[k], 0);
+		} else if (st == EBS_FAILED)
+			tried_set(sets[k], sched_minutes(&now));
+	}
+	if (running && !acc_job)
+		return 1;		/* a job of the program's own: its line stays */
+	if (!running) {
+		if (st != EBS_RUN)
+			return 1;
+		acc_ap = msg[1];
+		acc_adopt(sets[k]);	/* a timed backup, or one running as EBackup opened */
+	}
+	acc_heard = pf_ms();
+	if (st == EBS_RUN) {
+		short pc = (short)(((long)msg[4] << 10) / 1000);
+		if (pc > PB_FULL)
+			pc = PB_FULL;
+		if (pc == last_pc)
+			return 1;
+		last_pc = pc;
+		snprintf(t, sizeof(t), " Backing up %s in E-Backup  \xF9  %d%%", job_set->name, (pc * 100) >> 10);
+		main_status(t, pc);
+		return 1;
+	}
+	running = 0;
+	acc_job = 0;
+	t[0] = 0;
+	if (st == EBS_DONE) {
+		size_str((long)(kb << 10), sz, sizeof(sz));
+		snprintf(t, sizeof(t), " Backed up %s: %ld files, %s", job_set->name, (long)files, sz);
+		gateway_due = 1;
+	} else if (st == EBS_STOPPED)
+		snprintf(t, sizeof(t), " Backup of %s stopped; what was sent is kept", job_set->name);
+	main_status(t, -1);
+	{
+		char n[120];
+		snprintf(n, sizeof(n), "EBACKUP acc %s st=%d files=%lu kb=%lu\n", job_set->name, st, files, kb);
+		nf_debug(n);
+	}
+	conn_stop = 0;
+	menu_update();
+	return 1;
+}
+
 static char skip[FOLDERLEN];
 static unsigned long send_at;		/* when the sending began (0: not yet) */
 
@@ -160,6 +331,8 @@ void job_start(short cmd)
 	SCANSET walk;
 	short i;
 	if (!s || running)
+		return;
+	if (cmd == C_BACKUP && acc_hand(s))
 		return;
 	if (have_job) {
 		files_show(0, 0);
@@ -275,7 +448,6 @@ static void progress(void)
 	main_status(t, pc);
 }
 
-static short counts_due, gateway_due, show_due;
 static unsigned long sched_at;		/* when the schedule was last looked at (job_start_due) */
 
 /* a timed set's failed backup, minutes (0 none), kept by the set's place (sets can be deleted: the name too) */
@@ -362,26 +534,8 @@ static void finished(int r)
 			 job.scan.count[SM_DELETED], job.bytes_sent, pf_ms() - started, t);
 		nf_debug(n);
 	}
-	if (r < 0) {
-		switch (job.error) {
-		case XE_GATE: where_alert(job_set); break;
-		case XE_FULL:
-			if (job_set->dest[0])
-				alert(1, "[3][The disk %.2s is full.|The backup stopped; what|was sent is kept.][ OK ]",
-				      job_set->dest);
-			else
-				alert(1, "[3][The Gateway's disk is full.|The backup stopped; what|was sent is kept.][ OK ]");
-			break;
-		case XE_MEMORY: alert(1, "[3][Not enough memory for|this set's list of files.][ OK ]"); break;
-		case XE_REFUSED:
-		case XE_ANSWER:
-			if (job_set->dest[0])
-				alert(1, "[3][%s refused the|backup:|%s][ OK ]", set_where(job_set), job.why);
-			else
-				alert(1, "[3][The Gateway refused the|backup:|%s][ OK ]", job.why);
-			break;
-		}
-	}
+	if (r < 0)
+		backup_alert(job_set, job.error, job.why);
 	if (what != C_COMPARE) {
 		bk_free(&job);
 		have_job = 0;
@@ -496,6 +650,10 @@ void job_step(void)
 	int r;
 	if (!running)
 		return;
+	if (acc_job) {
+		acc_step();
+		return;
+	}
 	if (toolbar_pending()) {
 		toolbar_redraw();	/* the buttons that changed at the start, one a turn, before the job goes on */
 		return;
@@ -516,6 +674,12 @@ void job_step(void)
 
 void job_stop(void)
 {
+	if (acc_job) {
+		/* EBackup quits: the accessory carries on, and writes LAST= itself */
+		running = 0;
+		acc_job = 0;
+		return;
+	}
 	conn_stop = 1;
 	while (running)
 		job_step();
@@ -558,9 +722,10 @@ int job_start_due(void)
 			return 1;
 		}
 	}
-	/* the sets at their times while the program runs (phase 2: the accessory stands aside meanwhile, and
-	   on a 1 MB machine there is none): looked at every 30 s */
-	if (!running && pf_ms() - sched_at >= 30000UL) {
+	/* the sets at their times while the program runs, looked at every 30 s: on plain TOS the accessory
+	   stands aside meanwhile, and on a 1 MB machine there is none; where the system multitasks the
+	   accessory keeps them (and its EB_STATE shows them here) */
+	if (!running && pf_ms() - sched_at >= 30000UL && acc_find() < 0) {
 		PFTIME t;
 		long now;
 		short i;
@@ -595,25 +760,3 @@ void set_url(const BSET *s, const char *what, char *url, long size)
 	url_add(url, size, "s", s->name);
 }
 
-const char *set_where(const BSET *s)
-{
-	static char w[32];
-	long n;
-	if (!s || !s->dest[0])
-		return "the Gateway";
-	n = (long)strlen(s->dest);
-	/* an alert's line is 30 characters: a long folder's start and its end */
-	if (n + 1 <= 26)
-		snprintf(w, sizeof(w), "%s%s", s->dest, s->dest[n - 1] == '\\' ? "" : "\\");
-	else
-		snprintf(w, sizeof(w), "%.3s...%s\\", s->dest, s->dest + n - 18 + (s->dest[n - 1] == '\\'));
-	return w;
-}
-
-void where_alert(const BSET *s)
-{
-	if (s && s->dest[0])
-		alert(1, "[3][%s can't be reached:|is the disk in?][ OK ]", set_where(s));
-	else
-		alert(1, "[3][The Gateway doesn't answer:|is it on?][ OK ]");
-}

@@ -41,7 +41,7 @@ LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/ata
 # and the GEM side; the lists grow with phase 1
 CORE    := manifest scan store xfer restore localgate sched crc32 http conn inflate tls_none util dirlist futil
 ATARI   := libc tos gem fs_tos dirread plat_tos net_tos sting crash bigbuf
-UI      := main win draw font colours sets files job dialogs versions about \
+UI      := main win draw font colours sets files job dialogs versions about ebwords \
            text panebar arrowed click iconify offdraw offpage dialog popup mbar aboutbox aboutline alert field \
            clip clipedit dd hebkey tooltip progbar theme help av notify settings dlgbuild filepick fsel bidi \
            cpucheck
@@ -59,7 +59,7 @@ all: binary/ebackup.prg binary/ebackup.acc binary/firebee/ebackup.prg
 ACCDIR  := build/acc
 ACCOBJ  := sting_s nf manifest scan store xfer localgate sched crc32 http conn inflate tls_none util dirlist futil \
            libc tos gem fs_tos dirread plat_tos net_tos sting bigbuf \
-           ebackacc notify aboutline aboutbox av alert dialog dlgbuild accmem bgwork twin busy field clip clipedit \
+           ebackacc ebwords notify aboutline aboutbox av alert dialog dlgbuild accmem bgwork twin busy field clip clipedit \
            text click cpucheck crash crash_s bidi
 binary/ebackup.acc: FORCE | binary
 	$(MAKE) --no-print-directory OBJDIR=$(ACCDIR) APPCF= $(ACCDIR)/ebackacc.elf
