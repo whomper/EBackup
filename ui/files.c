@@ -228,9 +228,10 @@ int files_tick(void)
 		return 1;
 	}
 	if (blank_due) {
+		/* the emptied pane's rows a few a turn, as a folder's are (the pane whole in one took an 8 MHz ST
+		   50 to 55 ms after a Compare, 9 Dec 2026); its column names stay as they are */
 		blank_due = 0;
-		win_redraw(&w_files, 0);
-		return 1;
+		paint_at = 0;
 	}
 	if (paint_at < 0)
 		return 0;

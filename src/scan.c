@@ -173,7 +173,7 @@ static int one(void *u, const FSENT *e)
 			m->seen = 1;
 		s->count[f->mark]++;
 		if (f->mark != SM_SAME)
-			s->send_bytes += e->size;
+			s->send_bytes += (unsigned long)e->size;
 		s->nf++;
 	}
 	return 0;

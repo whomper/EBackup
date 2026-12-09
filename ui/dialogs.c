@@ -182,27 +182,38 @@ int dlg_set(BSET *s, int is_new)
 	db_text(&b, 2, 13, "Leave out:");
 	db_field(&b, 13, 13, f_leave, 30, 'X');
 	/* where to (decided 9 Dec 2026): the Gateway, or a folder on a drive */
+	/* the choices' 3D buttons a few pixels apart, as the family's settings put them (EFTP's): the AES draws
+	   them larger than their cells, and in cells side by side or one under the other they ran into each
+	   other and into the fields beside them on a colour screen (9 Dec 2026). PX: a cell and pixels after it */
+#define PX(c, p) ((short)((c) | ((p) << 8)))
 	db_text(&b, 2, 15, "Back up to:");
 	o_gate = db_button(&b, 14, 15, 13, "the Gateway", SELECTABLE | TOUCHEXIT);
-	o_dir = db_button(&b, 14, 16, 13, "a folder", SELECTABLE | TOUCHEXIT);
-	o_dest = db_framed(&b, db_long(&b, 28, 16, f_dest, 11, FOLDERLEN - 1, 0));
-	o_pick = db_button(&b, 41, 16, 3, "...", EXIT);
+	o_dir = db_button(&b, 14, PX(16, 4), 13, "a folder", SELECTABLE | TOUCHEXIT);
+	o_dest = db_framed(&b, db_long(&b, PX(28, 4), PX(16, 4), f_dest, 11, FOLDERLEN - 1, 0));
+	o_pick = db_button(&b, PX(41, 6), PX(16, 4), 3, "...", EXIT);
 	y = 18;
-	o_hand = db_button(&b, 2, y, 10, "By hand", SELECTABLE | RBUTTON | TOUCHEXIT);
-	o_daily = db_button(&b, 13, y, 10, "Daily at", SELECTABLE | RBUTTON | TOUCHEXIT);
-	db_field(&b, 24, y, f_hh, 2, '9');
-	db_text(&b, 27, y, ":");
-	db_field(&b, 28, y, f_mm, 2, '9');
-	o_every = db_button(&b, 2, y + 1, 10, "Every", SELECTABLE | RBUTTON | TOUCHEXIT);
-	db_field(&b, 13, y + 1, f_every, 2, '9');
-	db_text(&b, 16, y + 1, "hours");
-	o_start = db_button(&b, 24, y + 1, 10, "At start", SELECTABLE | RBUTTON | TOUCHEXIT);
-	o_cancel = db_button(&b, SW - 24, 21, 10, "Cancel", SELECTABLE | EXIT);
-	o_ok = db_button(&b, SW - 12, 21, 10, "OK", SELECTABLE | EXIT | DEFAULT);
+	o_hand = db_button(&b, 2, PX(y, 4), 10, "By hand", SELECTABLE | RBUTTON | TOUCHEXIT);
+	o_daily = db_button(&b, PX(13, 4), PX(y, 4), 10, "Daily at", SELECTABLE | RBUTTON | TOUCHEXIT);
+	db_field(&b, PX(24, 8), PX(y, 4), f_hh, 2, '9');
+	db_text(&b, PX(27, 8), PX(y, 4), ":");
+	db_field(&b, PX(28, 8), PX(y, 4), f_mm, 2, '9');
+	o_every = db_button(&b, 2, PX(y + 1, 8), 10, "Every", SELECTABLE | RBUTTON | TOUCHEXIT);
+	db_field(&b, PX(13, 4), PX(y + 1, 8), f_every, 2, '9');
+	db_text(&b, PX(16, 4), PX(y + 1, 8), "hours");
+	o_start = db_button(&b, PX(24, 8), PX(y + 1, 8), 10, "At start", SELECTABLE | RBUTTON | TOUCHEXIT);
+#undef PX
+	o_cancel = db_button(&b, SW - 24, (short)(21 | (8 << 8)), 10, "Cancel", SELECTABLE | EXIT);
+	o_ok = db_button(&b, SW - 12, (short)(21 | (8 << 8)), 10, "OK", SELECTABLE | EXIT | DEFAULT);
 	db_end(&b);
 	t = b.tree;
 	t[when == W_DAILY ? o_daily : when == W_EVERY ? o_every : when == W_START ? o_start : o_hand].ob_state |= SELECTED;
 	t[f_dest[0] ? o_dir : o_gate].ob_state |= SELECTED;
+	/* the pair is a choice: the 3D look of one (FL3DIND, as RBUTTON gives When's), not of a button that acts,
+	   which showed no choice made on TOS 4 (9 Dec 2026); RBUTTON itself would join it to When's group */
+	if (t[o_gate].ob_flags & 0x0600) {		/* (AES 3.4's FL3DMASK; FL3DIND 0x0200) */
+		t[o_gate].ob_flags = (short)((t[o_gate].ob_flags & ~0x0600) | 0x0200);
+		t[o_dir].ob_flags = (short)((t[o_dir].ob_flags & ~0x0600) | 0x0200);
+	}
 	dlg_name("Backup set");
 	run_open(t);
 	for (;;) {

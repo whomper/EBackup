@@ -10,6 +10,7 @@
 #include <string.h>
 #include "localgate.h"
 #include "manifest.h"
+#include "xfer.h"
 #include "scan.h"
 #include "plat.h"
 #include "conn.h"
@@ -44,7 +45,7 @@ static unsigned long turn_at;
 static void turn(void)
 {
 	unsigned long now = pf_ms();
-	if (now - turn_at >= 40) {
+	if (now - turn_at >= eb_slice_ms) {
 		if (pf_idle)
 			pf_idle();
 		turn_at = pf_ms();

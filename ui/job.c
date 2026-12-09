@@ -151,6 +151,7 @@ static long piece_size(void)
 }
 
 static char skip[FOLDERLEN];
+static unsigned long send_at;		/* when the sending began (0: not yet) */
 
 void job_start(short cmd)
 {
@@ -178,20 +179,21 @@ void job_start(short cmd)
 	{
 		unsigned short port;
 		const char *base = set_base(s, &port);
-		/* to a drive, a piece of 8 KB on a 68000 (read 2 KB a step), 16 KB on a 68020 or better: its
-		   write a step of its own */
-		int fast = get_cookie(0x5F435055L) >= 20;
+		/* to a drive, a piece of 8 KB (read 2 KB a step on a 68000, 4 KB on a 68020 or better): its write
+		   a step of its own */
 		if (bk_begin(&job, base, port, opt.atari, s->name, &walk, opt.keep, opt.clearbit,
-			     port ? piece_size() : fast ? 16384L : 8192L)) {
+			     port ? piece_size() : 8192L)) {
 			alert(1, "[3][Not enough memory for|this set's list of files.][ OK ]");
 			bk_free(&job);
 			return;
 		}
 	}
 	job.compare = cmd == C_COMPARE;
-	/* a piece read a part a step: 2 KB on a 68000, 16 KB on a 68020 or better (a step within a job's turn) */
-	/* (2 KB, not 4: common's CRC-32 takes an 8 MHz ST some 17 ms a KB, 9 Dec 2026) */
-	job.read_step = get_cookie(0x5F435055L) >= 20 ? 16384L : 2048L;
+	/* a piece read a part a step: 2 KB on a 68000, 4 KB on a 68020 or better (a step within a job's turn) */
+	/* (2 KB, not 4, and 4, not 16: common's CRC-32 takes an 8 MHz ST some 17 ms a KB, and a stock Falcon's
+	   turn with 16 KB was 70 ms, with 8 KB 55; 9 Dec 2026) */
+	job.read_step = get_cookie(0x5F435055L) >= 20 ? 4096L : 2048L;
+	eb_slice_ms = get_cookie(0x5F435055L) >= 20 ? 20 : 40;
 	have_job = 1;
 	job_set = s;
 	what = cmd;
@@ -199,6 +201,7 @@ void job_start(short cmd)
 	status_at = 0;
 	conn_stop = 0;
 	started = pf_ms();
+	send_at = 0;
 	menu_update();		/* (the toolbar's buttons from the next turn: main.c, toolbar_pending) */
 }
 
@@ -222,6 +225,18 @@ static int status_due(void)
 }
 
 /* the status line as the job goes: "Backing up Documents: BUDGET.XLS  ·  62%  ·  1 min left" (the design's) */
+/* done of all as PB_FULL parts, in 32 bits whatever the sizes: all cut to KB first (a set of more than 134 MB
+   took (done >> 6) * PB_FULL past 2^31, 9 Dec 2026) */
+static short part_of(unsigned long done, unsigned long all)
+{
+	unsigned long per;
+	if (!all || done >= all)
+		return PB_FULL;
+	per = (all >> 10) + 1;		/* the bytes a part holds, near enough */
+	done /= per;
+	return (short)(done >= PB_FULL ? PB_FULL - 1 : done);
+}
+
 static void progress(void)
 {
 	char t[120];
@@ -233,13 +248,20 @@ static void progress(void)
 		snprintf(t, sizeof(t), " %s %s: %ld folders", what == C_COMPARE ? "Comparing" : "Looking through",
 			 job_set->name, job.scan.folders);
 	} else if (job.state == XS_SEND && job.scan.send_bytes > 0) {
-		long done = job.bytes_sent, all = job.scan.send_bytes;
-		unsigned long ms = pf_ms() - started;
+		unsigned long done = job.bytes_sent, all = job.scan.send_bytes, ms;
 		char left[24] = "";
-		pc = (short)(done >= all ? PB_FULL : (done >> 6) * PB_FULL / ((all >> 6) + 1));
-		if (done > 0 && ms > 3000) {
-			long secs = (long)(ms / 1000) * (all - done) / done;
-			if (secs >= 90)
+		if (!send_at)
+			send_at = pf_ms();	/* the time left counts from the sending, not the walk before it */
+		ms = pf_ms() - send_at;
+		pc = part_of(done, all);
+		if (done > 0 && done < all && ms > 5000) {
+			/* the rate so far, then the rest at it: divided first, so nothing passes 2^32 (the seconds
+			   gone times the bytes left did, and the time came out below 0, 9 Dec 2026) */
+			unsigned long rate = done / (ms / 1000);
+			long secs = rate ? (long)((all - done) / rate) : -1;
+			if (secs < 0)
+				;
+			else if (secs >= 90)
 				snprintf(left, sizeof(left), "  \xF9  %ld min left", (secs + 30) / 60);
 			else
 				snprintf(left, sizeof(left), "  \xF9  %ld s left", secs);
@@ -301,7 +323,7 @@ static void finished(int r)
 		/* for the rigs (NATFEATS=1 alone, guidelines 6.5): how it ended */
 		char n[320];
 		snprintf(n, sizeof(n), "EBACKUP job %s r=%d error=%d sent=%ld left=%ld new=%ld changed=%ld same=%ld deleted=%ld "
-			 "bytes=%ld ms=%lu|%s\n", what == C_COMPARE ? "compare" : "backup", r, job.error, job.files_sent,
+			 "bytes=%lu ms=%lu|%s\n", what == C_COMPARE ? "compare" : "backup", r, job.error, job.files_sent,
 			 job.files_left_out, job.scan.count[SM_NEW], job.scan.count[SM_CHANGED], job.scan.count[SM_SAME],
 			 job.scan.count[SM_DELETED], job.bytes_sent, pf_ms() - started, t);
 		nf_debug(n);
@@ -358,7 +380,7 @@ static void r_progress(void)
 {
 	char t[120];
 	long done = rjob.bytes_done, all = rjob.bytes_total;
-	short pc = (short)(all <= 0 || done >= all ? PB_FULL : (done >> 6) * PB_FULL / ((all >> 6) + 1));
+	short pc = all <= 0 ? PB_FULL : part_of((unsigned long)done, (unsigned long)all);
 	last_pc = (short)((pc * 100) >> 10);
 	if (!status_due())
 		return;

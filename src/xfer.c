@@ -274,11 +274,13 @@ static int send_piece(BACKUP *b, SBUF *ans)
 	return 1;
 }
 
+unsigned short eb_slice_ms = 40;
+
 static unsigned long xturn_at;
 
 static void xturn(void)
 {
-	if (pf_ms() - xturn_at >= 40) {
+	if (pf_ms() - xturn_at >= eb_slice_ms) {
 		if (pf_idle)
 			pf_idle();
 		xturn_at = pf_ms();
@@ -318,7 +320,7 @@ static int send_list(BACKUP *b, SBUF *ans)
 			sb_addc(&b->lpart, '\t');
 			sb_adds(&b->lpart, f->path);
 			sb_addc(&b->lpart, '\n');
-			if (pf_ms() - t0 >= 40)
+			if (pf_ms() - t0 >= eb_slice_ms)
 				break;
 		}
 		if (b->li < b->scan.nf && b->lpart.len < LIST_PIECE - 600)
@@ -416,7 +418,7 @@ int bk_step(BACKUP *b)
 			char *text = sb_steal(&ans);
 			int ok;
 			man_turn = xturn;	/* a long list: the machine's turns while it is read (300 files took an ST 475 ms) */
-			xturn_at = pf_ms() - 40;	/* the first at once: the request before it took its share */
+			xturn_at = pf_ms() - eb_slice_ms;	/* the first at once: the request before it took its share */
 			ok = man_parse(b->state == XS_MANIFEST ? &b->man : &b->safe, text, len);
 			man_turn = 0;
 			if (!ok) {

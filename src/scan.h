@@ -121,7 +121,7 @@ typedef struct {
 	SFILE *f;			/* every file found, in the order found */
 	long nf, capf;
 	long count[4];			/* files by mark (Deleted: in the manifest, not found) */
-	long send_bytes;		/* the New and Changed files' sizes */
+	unsigned long send_bytes;	/* the New and Changed files' sizes (unsigned: two whole drives pass 2 GB) */
 	long folders;			/* folders read */
 	long unread;			/* folders that couldn't be read (a drive gone) */
 	char last_unread[160];		/* the last of them */

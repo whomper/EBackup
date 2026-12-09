@@ -80,7 +80,8 @@ typedef struct {
 	short rounds;			/* commits asked */
 	char *buf;
 	/* what it did */
-	long files_sent, bytes_sent, files_left_out, bits_kept;
+	long files_sent, files_left_out, bits_kept;
+	unsigned long bytes_sent;	/* (unsigned: a set of whole drives passes 2 GB) */
 	char version[24];		/* the version made */
 	/* why it failed */
 	int error;			/* XE_* */
@@ -95,6 +96,10 @@ int  bk_begin(BACKUP *b, const char *gate, unsigned short port, const char *atar
 /* one step: 1 more to do, 0 done (b->version), -1 failed (b->error) */
 int  bk_step(BACKUP *b);
 void bk_free(BACKUP *b);
+
+/* the most the engine works between the machine's turns, ms: 40 on a 68000 (a job's turn 100), 20 on a
+   68020 or better (50); the UI sets it by the CPU */
+extern unsigned short eb_slice_ms;
 
 /* the request path's value, percent-encoded (the Atari's bytes kept: %XX) */
 void url_add(char *out, long size, const char *key, const char *value);
