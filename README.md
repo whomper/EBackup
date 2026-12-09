@@ -47,14 +47,14 @@ while it is open. Under MagiC or MiNT the accessory runs side by side with every
 backups.
 
 **Needs:** TOS 1.04 or newer, EmuTOS, MagiC or MiNT; 640×200 or larger; 1 MB; STinG or MiNTnet; the AERA
-Gateway 1.83 or newer on your home network. Under TOS, put Atari's `FOLDR100.PRG` first in `AUTO`, renamed for
+Gateway 1.88 or newer on your home network. Under TOS, put Atari's `FOLDR100.PRG` first in `AUTO`, renamed for
 more room (`FOLDR400.PRG`): a backup looks into many folders.
 
 ## How it reaches the Gateway
 
 EBackup keeps its backups on the **[AERA Gateway](https://github.com/whomper/AERA-Gateway)** on your home
 network; the Gateway's page says what it runs on and how to set it up. Its backup service holds each set's
-versions and the list of files that makes Compare quick. On the Gateway, with 1.83 or newer:
+versions and the list of files that makes Compare quick. On the Gateway, with 1.88 or newer (1.83 works, more slowly):
 
 ```sh
 sudo aera-gateway install backup                 # the backups in the Gateway's own storage

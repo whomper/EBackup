@@ -14,7 +14,7 @@ it was.
   of at least 640×200 (ST medium)
 - For backups to the Gateway: a TCP/IP stack (**STinG** on plain TOS,
   **MiNTnet** under FreeMiNT, or MagiC-Net) and the **AERA Gateway**
-  1.83 or newer on your home network, with its backup service installed:
+  1.88 or newer (1.83 works, more slowly) on your home network, with its backup service installed:
   see [The Gateway](#the-gateway)
 - For backups to a drive: a second partition, a USB or CF card, or any
   drive the Atari can write: see
