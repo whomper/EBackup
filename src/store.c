@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "store.h"
+#include "sched.h"
 #include "plat.h"
 #include "util.h"
 
@@ -171,6 +172,8 @@ static void set_key(BSET *s, const char *k, const char *v)
 		when_parse(s, v);
 	else if (!strcmp(k, "to"))
 		str_copy(s->dest, v, sizeof(s->dest));
+	else if (!strcmp(k, "last"))
+		s->last = sched_parse(v);
 }
 
 const char *set_base(const BSET *s, unsigned short *port)
@@ -295,6 +298,11 @@ static void build(SBUF *b)
 		when_text(s, w, sizeof(w));
 		put_str(b, "when: hand, daily 18:00, every 4 (hours) or start", "WHEN", w);
 		put_str(b, "where it is backed up: empty for the Gateway, or a folder on a drive (D:\\BACKUP)", "TO", s->dest);
+		{
+			char t[20];
+			sched_text(s->last, t, sizeof(t));
+			put_str(b, "its last backup, which the schedule counts from (written by EBackup)", "LAST", t);
+		}
 	}
 }
 
@@ -348,6 +356,7 @@ static void settings_sum(unsigned long *sum, long *len)
 		sum_str(s->leaveout);
 		SUM(s->when);
 		sum_str(s->dest);
+		SUM(s->last);
 		if (s->when == W_DAILY) {
 			SUM(s->at_h);
 			SUM(s->at_m);

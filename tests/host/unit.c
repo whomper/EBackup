@@ -12,6 +12,8 @@
 #include "scan.h"
 #include "fakefs.h"
 #include "store.h"
+#include "sched.h"
+#include "util.h"
 #include "plat.h"
 #include <sys/stat.h>
 #include <unistd.h>
@@ -101,7 +103,7 @@ static int mark_of(const SCAN *s, const char *path)
 static void test_scan(void)
 {
 	static const char *roots[] = { "C:\\DOCS", "C:\\*.ACC" };
-	SCANSET set = { roots, 2, "*.BAK *.TMP CACHE", 1 };
+	SCANSET set = { roots, 2, "*.BAK *.TMP CACHE", 1, 0 };
 	MANIFEST m;
 	SCAN s;
 	const char *t = "EBACKUP 1 v 6\n"
@@ -177,7 +179,7 @@ static void test_scan(void)
 	/* a root that is a drive's own folder, "C:\*.*" */
 	{
 		static const char *r2[] = { "C:\\*.*" };
-		SCANSET s2 = { r2, 1, 0, 1 };
+		SCANSET s2 = { r2, 1, 0, 1, 0 };
 		fake_clear();
 		fake_add("C:\\A.TXT", 1, 1, 1, 0);
 		fake_add("C:\\D", 0, 0, 0, FA_DIR);
@@ -190,7 +192,7 @@ static void test_scan(void)
 	/* many files: the paths' blocks hold them all */
 	{
 		static const char *r3[] = { "C:\\MANY" };
-		SCANSET s3 = { r3, 1, 0, 1 };
+		SCANSET s3 = { r3, 1, 0, 1, 0 };
 		int i;
 		fake_clear();
 		fake_add("C:\\MANY", 0, 0, 0, FA_DIR);
@@ -304,11 +306,97 @@ static void test_store(void)
 		set_delete(sets[0]);
 }
 
+/* the schedule (sched.c): the calendar, and when a set is due */
+static void test_sched(void)
+{
+	PFTIME t = { 2026, 12, 9, 18, 30, 0 }, u;
+	BSET s;
+	long now = sched_minutes(&t), m;
+	char txt[20];
+	/* the calendar both ways, leap years and the year's turn too */
+	sched_time(now, &u);
+	CHECK(u.year == 2026 && u.mon == 12 && u.day == 9 && u.hour == 18 && u.min == 30);
+	t.year = 2028; t.mon = 2; t.day = 29; t.hour = 0; t.min = 0;
+	m = sched_minutes(&t);
+	sched_time(m + 1440, &u);
+	CHECK(u.year == 2028 && u.mon == 3 && u.day == 1);
+	t.year = 2026; t.mon = 12; t.day = 31; t.hour = 23; t.min = 59;
+	sched_time(sched_minutes(&t) + 1, &u);
+	CHECK(u.year == 2027 && u.mon == 1 && u.day == 1 && u.hour == 0 && u.min == 0);
+	t.year = 1999;
+	CHECK(sched_minutes(&t) == 0);
+	sched_text(now, txt, sizeof(txt));
+	CHECK(!strcmp(txt, "2026-12-09 18:30") && sched_parse(txt) == now);
+	CHECK(sched_parse("2026-12-09 24:00") == 0 && sched_parse("") == 0 && sched_parse("2026-12-09") == 0);
+
+	memset(&s, 0, sizeof(s));
+	s.nfolder = 1;
+	/* by hand: never */
+	s.when = W_HAND;
+	CHECK(!sched_due(&s, now, 0) && sched_next(&s, now, 0) == 0);
+	/* daily at 18:00: due at 18:30 when last backed up yesterday; not after today's */
+	s.when = W_DAILY;
+	s.at_h = 18;
+	s.at_m = 0;
+	s.last = now - 1440;
+	CHECK(sched_due(&s, now, 1));
+	s.last = now - 20;		/* 18:10 today */
+	CHECK(!sched_due(&s, now, 1) && sched_next(&s, now, 1) == now - 30 + 1440);
+	/* at 17:00, backed up yesterday at 18:05: not due until 18:00 */
+	s.last = now - 1440 - 25;
+	CHECK(!sched_due(&s, now - 90, 1) && sched_next(&s, now - 90, 1) == now - 30);
+	/* the machine off over a day: due at once */
+	s.last = now - 3 * 1440;
+	CHECK(sched_due(&s, now - 90, 1));
+	/* every 4 hours */
+	s.when = W_EVERY;
+	s.every = 4;
+	s.last = 0;
+	CHECK(sched_due(&s, now, 1));
+	s.last = now - 239;
+	CHECK(!sched_due(&s, now, 1) && sched_next(&s, now, 1) == now + 1);
+	s.last = now - 240;
+	CHECK(sched_due(&s, now, 1));
+	/* at start: once a boot */
+	s.when = W_START;
+	CHECK(sched_due(&s, now, 0) && !sched_due(&s, now, 1) && sched_next(&s, now, 1) == 0);
+	/* a set with no folder is never due */
+	s.nfolder = 0;
+	s.when = W_EVERY;
+	s.last = 0;
+	CHECK(!sched_due(&s, now, 1));
+	/* LAST= in EBACKUP.INF, written and read again */
+	{
+		char inf[] = "/tmp/ebackup-sched-XXXXXX";
+		int fd = mkstemp(inf);
+		char *text;
+		BSET *b;
+		close(fd);
+		unlink(inf);
+		store_init(inf, "ST");
+		b = set_new();
+		str_copy(b->name, "Docs", sizeof(b->name));
+		b->nfolder = 1;
+		str_copy(b->folder[0], "C:\\DOCS", FOLDERLEN);
+		b->last = now;
+		CHECK(store_save() == 1);
+		text = pf_load(inf, 0);
+		CHECK(text && strstr(text, "LAST=2026-12-09 18:30"));
+		free(text);
+		store_init(inf, "ST");
+		CHECK(nsets == 1 && sets[0]->last == now);
+		unlink(inf);
+		while (nsets)
+			set_delete(sets[0]);
+	}
+}
+
 int main(void)
 {
 	test_manifest();
 	test_scan();
 	test_store();
+	test_sched();
 	printf("%d checks, %d failed\n", checks, fails);
 	return fails != 0;
 }

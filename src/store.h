@@ -30,6 +30,7 @@ typedef struct {
 	short every;		/* W_EVERY's hours (1-99) */
 	char dest[FOLDERLEN];	/* where it is backed up: "" the Gateway, else a folder on a drive ("D:\\BACKUP",
 				   decided 9 Dec 2026: src/localgate.h) */
+	long last;		/* its last backup, minutes from 1 Jan 2000 (sched.h; 0 never): LAST= */
 } BSET;
 
 typedef struct {

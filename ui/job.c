@@ -14,6 +14,7 @@
 #include "conn.h"
 #include "http.h"
 #include "localgate.h"
+#include "sched.h"
 #include "progbar.h"
 #include "util.h"
 #include "../src/plat.h"
@@ -351,8 +352,14 @@ static void finished(int r)
 	if (what != C_COMPARE) {
 		bk_free(&job);
 		have_job = 0;
-		if (r == 0)
+		if (r == 0) {
+			PFTIME now;
 			gateway_due = 1;	/* what the Gateway holds now: asked at the next quiet turn */
+			/* the schedule counts from it (the accessory's too: EBACKUP.INF's LAST=) */
+			pf_now(&now);
+			job_set->last = sched_minutes(&now);
+			store_save();
+		}
 	}
 	conn_stop = 0;
 	menu_update();		/* (the toolbar's buttons from the next turn: main.c, toolbar_pending) */
