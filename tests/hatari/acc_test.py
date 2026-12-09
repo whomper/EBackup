@@ -11,7 +11,10 @@ never backed up (so due at once), NATFEATS=1 for its console lines ("EBACKUPACC 
      EBACKUP.INF has the set's LAST= (the schedule counts from it, the program's too).
   2. Not again: an hour has not passed (two minutes more, no second backup).
   3. Its window from the Desk menu ("  E-Backup"): the last backup and the next (shot), OK closes it.
-  4. On a 1 MB ST (ST-1) the accessory takes nothing and backs nothing up (guidelines 2.1).
+  4. Booted again with EBACKUP.PRG started (Hatari's --auto) and the set due again: the program backs it up
+     (it keeps the sets' times while it runs) and the accessory stands aside (twin.c); ^Q, and a minute on
+     the accessory backs nothing up (it read the program's LAST= again).
+  5. On a 1 MB ST (ST-1) the accessory takes nothing and backs nothing up (guidelines 2.1).
 A shot after each step in WORK/MACHINE/shots; no CRASH.LOG.
 
     acc_test.py WORK [MACHINE]          (ST:mono by default)
@@ -93,6 +96,29 @@ def main():
         check(opened, "its window from the Desk menu")
         r.key("Return")
         time.sleep(3)
+        bad = crashed(r)
+        check(not bad, "no crash (%s)" % (bad or "none"))
+    finally:
+        r.stop()
+        r.m.stop()
+    # the program running: it keeps the times, the accessory stands aside
+    r = speed.Rig(os.path.join(work, machine.replace(":", "-") + "-prg"), machine, display=":94")
+    try:
+        world(r)
+        r.put(os.path.join(ROOT, "binary", "ebackup.prg"), "EBACKUP")
+        r.start("C:\\EBACKUP\\EBACKUP.PRG", ready="", boot=180)
+        end = time.time() + 240
+        while time.time() < end and "EBACKUP job backup" not in r.console():
+            time.sleep(3)
+        line = [l for l in r.console().splitlines() if l.startswith("EBACKUP job backup")]
+        r.shot("4-program-backed-up")
+        check(bool(line) and " r=0 " in line[0] and " sent=12 " in line[0],
+              "the program backed the due set up while it ran (%s)" % (line[0] if line else "none"))
+        check(not jobs(r) and "EBACKUPACC begins" not in r.console(), "the accessory stood aside meanwhile")
+        r.key("ctrl+q")
+        time.sleep(100)
+        check(not jobs(r) and "EBACKUPACC begins" not in r.console(),
+              "after the program quit, the accessory backed nothing up (its LAST= read again)")
         bad = crashed(r)
         check(not bad, "no crash (%s)" % (bad or "none"))
     finally:
