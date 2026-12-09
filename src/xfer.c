@@ -42,10 +42,31 @@ void url_add(char *out, long size, const char *key, const char *value)
 	out[n] = 0;
 }
 
+/* n in decimal into t (12 bytes), by subtracting powers of ten: the 68000 has no 32-bit divide, and
+   snprintf's took an 8 MHz ST some 2.5 s over a backup of 300 files (9 Dec 2026) */
+static const unsigned long tens[] = { 1000000000UL, 100000000UL, 10000000UL, 1000000UL, 100000UL, 10000UL,
+				      1000UL, 100UL, 10UL, 1UL };
+
+static int dec(char *t, unsigned long n)
+{
+	int i, k = 0;
+	for (i = 0; i < 10; i++) {
+		char d = '0';
+		while (n >= tens[i]) {
+			n -= tens[i];
+			d++;
+		}
+		if (d != '0' || k || i == 9)
+			t[k++] = d;
+	}
+	t[k] = 0;
+	return k;
+}
+
 static void url_num(char *out, long size, const char *key, long v)
 {
-	char t[16];
-	snprintf(t, sizeof(t), "%ld", v);
+	char t[12];
+	dec(t, (unsigned long)v);
 	url_add(out, size, key, t);
 }
 
@@ -217,7 +238,12 @@ static int send_piece(BACKUP *b, SBUF *ans)
 	url_num(q, QUERY, "attr", f->attr);
 	if (last) {
 		char c[12];
-		snprintf(c, sizeof(c), "%08lx", b->crc);
+		static const char hx[] = "0123456789abcdef";
+		int k;
+		unsigned long v = b->crc;
+		for (k = 7; k >= 0; k--, v >>= 4)
+			c[k] = hx[v & 15];
+		c[8] = 0;
 		url_add(q, QUERY, "crc", c);
 	}
 	st = ask(b, q, n ? (const char *)b->buf : "", n, ans);
@@ -248,16 +274,21 @@ static int send_piece(BACKUP *b, SBUF *ans)
 	return 1;
 }
 
+static unsigned long xturn_at;
+
+static void xturn(void)
+{
+	if (pf_ms() - xturn_at >= 40) {
+		if (pf_idle)
+			pf_idle();
+		xturn_at = pf_ms();
+	}
+}
+
 static void put_num(SBUF *s, unsigned long n)
 {
 	char t[12];
-	int i = 12;
-	do {
-		unsigned long q = n / 10;
-		t[--i] = (char)('0' + (n - q * 10));
-		n = q;
-	} while (n && i);
-	sb_add(s, t + i, 12 - i);
+	sb_add(s, t, dec(t, n));
 }
 
 static int send_list(BACKUP *b, SBUF *ans)
@@ -383,7 +414,12 @@ int bk_step(BACKUP *b)
 		{
 			long len = ans.len;
 			char *text = sb_steal(&ans);
-			if (!man_parse(b->state == XS_MANIFEST ? &b->man : &b->safe, text, len)) {
+			int ok;
+			man_turn = xturn;	/* a long list: the machine's turns while it is read (300 files took an ST 475 ms) */
+			xturn_at = pf_ms() - 40;	/* the first at once: the request before it took its share */
+			ok = man_parse(b->state == XS_MANIFEST ? &b->man : &b->safe, text, len);
+			man_turn = 0;
+			if (!ok) {
 				r = fail(b, XE_ANSWER, "not a backup list");
 				break;
 			}
@@ -397,7 +433,10 @@ int bk_step(BACKUP *b)
 		}
 		break;
 	case XS_SCAN:
+		scan_turn = xturn;
+		xturn_at = pf_ms();
 		r = scan_step(&b->scan);
+		scan_turn = 0;
 		if (r < 0) {
 			r = fail(b, XE_MEMORY, 0);
 			break;

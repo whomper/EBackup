@@ -100,6 +100,22 @@ long fs_write(const char *path, long off, const void *buf, long n)
 	return r;
 }
 
+long fs_write_dated(const char *path, long off, const void *buf, long n, unsigned short date, unsigned short time)
+{
+	long h = off ? Fopen(path, 1) : Fcreate(path, 0), r;
+	unsigned short dt[2];
+	if (h < 0)
+		return h;
+	r = off ? Fseek(off, (short)h, 0) : 0;
+	if (r >= 0)
+		r = n ? Fwrite((short)h, n, buf) : 0;
+	dt[0] = time;
+	dt[1] = date;
+	Fdatime(dt, (short)h, 1);
+	Fclose((short)h);
+	return r;
+}
+
 int fs_mkdirs(const char *file)
 {
 	char p[520];
@@ -156,6 +172,12 @@ int fs_remove(const char *path)
 int fs_rename(const char *from, const char *to)
 {
 	long r = Frename(from, to);
+	return r < 0 ? (int)r : 0;
+}
+
+int fs_mkdir(const char *dir)
+{
+	long r = Dcreate(dir);
 	return r < 0 ? (int)r : 0;
 }
 

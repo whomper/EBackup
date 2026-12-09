@@ -63,10 +63,11 @@ int man_parse(MANIFEST *m, char *text, long len)
 	if (!nl)
 		goto bad;
 	p = nl + 1;
-	/* lines first, so the tables are taken once at their size */
-	for (char *q = p; q < end; q++)
-		if (*q == '\n')
-			count++;
+	/* lines first, so the tables are taken once at their size: by memchr, a line a call (a byte loop over
+	   300 files' list took an 8 MHz ST 100 ms in one go, 9 Dec 2026), with the turns */
+	for (char *q = p; q < end && (q = memchr(q, '\n', end - q)); q++)
+		if (!(++count & 63) && man_turn)
+			man_turn();
 	if (count) {
 		m->e = malloc(count * sizeof(MENT));
 		for (slots = 16; slots < count * 2; slots <<= 1)
@@ -103,7 +104,7 @@ int man_parse(MANIFEST *m, char *text, long len)
 			i = (i + 1) & m->mask;
 		m->slot[i] = ++m->n;
 		p = nl + 1;
-		if (man_turn && !(m->n & 63))
+		if (man_turn && !(m->n & 15))
 			man_turn();
 	}
 	return 1;

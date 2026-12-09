@@ -74,16 +74,29 @@ static unsigned long fhex(const char *s)
 	return n;
 }
 
+/* by subtracting powers of ten: no 32-bit divide on a 68000 */
+static int dec(char *t, unsigned long n)
+{
+	static const unsigned long tens[] = { 1000000000UL, 100000000UL, 10000000UL, 1000000UL, 100000UL,
+					      10000UL, 1000UL, 100UL, 10UL, 1UL };
+	int i, k = 0;
+	for (i = 0; i < 10; i++) {
+		char d = '0';
+		while (n >= tens[i]) {
+			n -= tens[i];
+			d++;
+		}
+		if (d != '0' || k || i == 9)
+			t[k++] = d;
+	}
+	t[k] = 0;
+	return k;
+}
+
 static void put_dec(SBUF *b, unsigned long n)
 {
 	char t[12];
-	int i = 12;
-	do {
-		unsigned long q = n / 10;
-		t[--i] = (char)('0' + (n - q * 10));
-		n = q;
-	} while (n && i);
-	sb_add(b, t + i, 12 - i);
+	sb_add(b, t, dec(t, n));
 }
 
 static void put_hex8(SBUF *b, unsigned long n)
@@ -294,9 +307,16 @@ static int mkdirs(const char *file)
 {
 	const char *bs = strrchr(file, '\\');
 	long n = bs ? bs - file : 0;
+	char d[LP];
 	if (n && n < (long)sizeof(made) && !strncmp(made, file, n) && !made[n])
 		return 0;
-	if (fs_mkdirs(file) < 0)
+	/* most often only the last folder is new: one Dcreate, not one a level (each took an ST 15 ms) */
+	if (n > 0 && n < (long)sizeof(d)) {
+		memcpy(d, file, n);
+		d[n] = 0;
+	} else
+		d[0] = 0;
+	if ((!d[0] || fs_mkdir(d) < 0) && !fs_isdir(d) && fs_mkdirs(file) < 0)
 		return -1;
 	if (n < (long)sizeof(made)) {
 		memcpy(made, file, n);
@@ -305,12 +325,12 @@ static int mkdirs(const char *file)
 	return 0;
 }
 
-/* a file moved: its folders made, whatever was at to removed first */
-static int move(const char *from, const char *to)
+/* moved where nothing is (looked at, or emptied just before): no Fdelete first */
+static int move_new(const char *from, const char *to)
 {
 	if (mkdirs(to) < 0)
 		return -1;
-	fs_remove(to);
+	turn();
 	return fs_rename(from, to);
 }
 
@@ -356,6 +376,10 @@ static void rmtree(const char *dir)
 
 /* ---- the sets: EBACKUP.IDX ---- */
 
+/* the last set found: a backup's puts ask the same set hundreds of times (EBACKUP.IDX read each time took
+   four calls to GEMDOS a put) */
+static char last_root[160], last_atari[33], last_set[33], last_dir[LP];
+
 /* the set's folder in r->dir; made (and named, 8.3 from the set's name) when make */
 static int set_dir(LREQ *r, const char *atari, const char *set, int make)
 {
@@ -364,6 +388,10 @@ static int set_dir(LREQ *r, const char *atari, const char *set, int make)
 	int tries;
 	if (!okname(atari) || !okname(set))
 		return -1;
+	if (last_dir[0] && !strcmp(last_root, r->root) && !strcmp(last_atari, atari) && !strcmp(last_set, set)) {
+		str_copy(r->dir, last_dir, sizeof(r->dir));
+		return 0;
+	}
 	cat(idx, r->root, "EBACKUP.IDX");
 	t = load(idx, &len);
 	for (line = t; line && *line;) {
@@ -376,6 +404,10 @@ static int set_dir(LREQ *r, const char *atari, const char *set, int make)
 			if (!strcmp(a, atari) && !strcmp(s, set)) {
 				cat(r->dir, r->root, line);
 				free(t);
+				str_copy(last_root, r->root, sizeof(last_root));
+				str_copy(last_atari, atari, sizeof(last_atari));
+				str_copy(last_set, set, sizeof(last_set));
+				str_copy(last_dir, r->dir, sizeof(last_dir));
 				return 0;
 			}
 		}
@@ -548,8 +580,10 @@ static int do_manifest(LREQ *r, ANS *a)
 	if (i < 0)
 		return say(a, 404, "no such version\n");
 	man_path(r, v[i].num, p);
+	turn();
 	if (!(t = load(p, &len)))
 		return say(a, 500, "a version's list can't be read\n");
+	turn();
 	a->status = 200;
 	sb_reset(a->body);
 	sb_add(a->body, t, len);
@@ -739,19 +773,47 @@ static int do_sets(LREQ *r, ANS *a)
 
 /* ---- a backup ---- */
 
+/* the files a backup has safe, their SAFE.NEW lines kept here and written a batch at a time (an open a file
+   took an 8 MHz ST a good part of a put's turn); written before anything reads SAFE.NEW, and when another
+   set's backup begins. Lost in a power cut, they cost only those files sent again */
+static SBUF pend;
+static char pend_dir[LP];
+/* where the file being put has got to, so a put needs no look at the disk (a stop and a go-on: looked at) */
+static char at_path[LP];
+static long at_off = -1;
+
+static int flush_safe(void)
+{
+	char p[LP];
+	int bad = 0;
+	if (pend.len && pend_dir[0]) {
+		cat(p, pend_dir, "SAFE.NEW");
+		bad = append(p, pend.s, pend.len) < 0;
+	}
+	sb_reset(&pend);
+	return bad ? -1 : 0;
+}
+
 static int do_begin(LREQ *r, ANS *a)
 {
 	char p[LP], *t;
 	long len = 0;
 	if (set_dir(r, arg(r, "a"), arg(r, "s"), 1) != 0)
 		return say(a, 500, "the folder can't be written\n");
+	flush_safe();
+	str_copy(pend_dir, r->dir, sizeof(pend_dir));
+	at_off = -1;
 	cat(p, r->dir, "COMMIT.NEW");
 	if (exists(p) && finish_commit(r, 0, a) != 200)		/* a commit cut short: finished first */
 		return 1;
+	turn();
 	cat(p, r->dir, "NEW");
-	cat(p, p, "X");
-	if (fs_mkdirs(p) < 0)
-		return say(a, 500, "the folder can't be written\n");
+	if (!fs_isdir(p) && fs_mkdir(p) < 0) {
+		cat(p, p, "X");
+		if (fs_mkdirs(p) < 0)
+			return say(a, 500, "the folder can't be written\n");
+	}
+	turn();
 	cat(p, r->dir, "SAFE.NEW");
 	t = load(p, &len);
 	a->status = 200;
@@ -776,7 +838,11 @@ static int do_put(LREQ *r, const HTTPREQ *q, ANS *a)
 	if (off + blen > size)
 		return say(a, 400, "more than the file's size\n");
 	sub_path(r, "NEW", rel, dest);
-	if (fs_stat(dest, &e) == 0)
+	if (off && at_off == off && !strcmp(at_path, dest))
+		have = off;			/* the piece after the last one put */
+	else if (off && fs_stat(dest, &e) == 0)
+		have = e.size;
+	else if (!off && fs_stat(dest, &e) == 0)
 		have = e.size;
 	if (off == 0 && have) {
 		fs_remove(dest);
@@ -789,7 +855,12 @@ static int do_put(LREQ *r, const HTTPREQ *q, ANS *a)
 	}
 	if (mkdirs(dest) < 0)
 		return say(a, 500, "the folder can't be written\n");
-	w = fs_write(dest, off, blen ? q->post : "", blen);
+	if (off + blen >= size)
+		w = fs_write_dated(dest, off, blen ? q->post : "", blen, (unsigned short)qnum(r, "date", 0),
+				   (unsigned short)qnum(r, "time", 0));
+	else
+		w = fs_write(dest, off, blen ? q->post : "", blen);
+	at_off = -1;
 	if (w != blen) {
 		fs_remove(dest);
 		return say(a, w >= 0 ? 507 : 500, w >= 0 ? "the disk is full\n" : "the disk refused a write\n");
@@ -797,27 +868,29 @@ static int do_put(LREQ *r, const HTTPREQ *q, ANS *a)
 	/* the CRC is the reader's (xfer.c takes it as it reads, from the same bytes): no second one here */
 	if (off + blen < size) {
 		char t[32];
-		snprintf(t, sizeof(t), "at %ld\n", off + blen);
+		int k;
+		str_copy(at_path, dest, sizeof(at_path));
+		at_off = off + blen;
+		strcpy(t, "at ");
+		k = 3 + dec(t + 3, (unsigned long)(off + blen));
+		t[k++] = '\n';
+		t[k] = 0;
 		return say(a, 200, t);
 	}
 	if (!crc) {
 		fs_remove(dest);
 		return say(a, 400, "the last piece needs the file's crc\n");
 	}
-	fs_settime(dest, (unsigned short)qnum(r, "date", 0), (unsigned short)qnum(r, "time", 0));
 	{
-		SBUF l;
-		char p[LP];
-		int bad;
-		sb_init(&l);
+		if (strcmp(pend_dir, r->dir)) {
+			flush_safe();
+			str_copy(pend_dir, r->dir, sizeof(pend_dir));
+		}
 		line[0] = rel[0];
 		str_copy(line + 1, arg(r, "p") + 1, sizeof(line) - 1);
-		put_line(&l, size, (unsigned)qnum(r, "date", 0), (unsigned)qnum(r, "time", 0),
+		put_line(&pend, size, (unsigned)qnum(r, "date", 0), (unsigned)qnum(r, "time", 0),
 			 (unsigned)(qnum(r, "attr", 0) & ~0x20), fhex(crc), line);
-		cat(p, r->dir, "SAFE.NEW");
-		bad = append(p, l.s, l.len) < 0;
-		sb_free(&l);
-		if (bad)
+		if (pend.len >= 2048 && flush_safe() < 0)
 			return say(a, 507, "the disk is full\n");
 	}
 	return say(a, 200, "safe\n");
@@ -827,6 +900,8 @@ static int do_list(LREQ *r, const HTTPREQ *q, ANS *a)
 {
 	char p[LP];
 	long blen = q->post_len, w;
+	if (flush_safe() < 0)
+		return say(a, 507, "the disk is full\n");
 	if (set_dir(r, arg(r, "a"), arg(r, "s"), 0) != 0)
 		return say(a, 409, "no backup begun\n");
 	cat(p, r->dir, "LIST.NEW");
@@ -920,12 +995,23 @@ static void apply(LREQ *r, MANIFEST *nm, MANIFEST *om, long prev, MANIFEST *safe
 		sub_path(r, "LATEST", rel, lat);
 		if (om && man_find(om, e->path) && prev) {
 			v_path(r, prev, rel, old);
-			if (!exists(old))
-				move(lat, old);
+			if (!exists(old)) {
+				turn();
+				if (move_new(lat, old) < 0 && exists(lat)) {
+					cut = 2;	/* the old copy can't go (a full disk): stopped, done again next time */
+					return;
+				}
+			} else
+				fs_remove(lat);
+			turn();
+		} else {
+			fs_remove(lat);
+			turn();
 		}
-		fs_setattr(lat, 0);
-		fs_remove(lat);
-		move(src, lat);
+		if (move_new(src, lat) < 0) {
+			cut = 2;
+			return;
+		}
 		turn();
 		if (lg_test_cut && !--lg_test_cut) {
 			cut = 1;
@@ -941,11 +1027,13 @@ static void apply(LREQ *r, MANIFEST *nm, MANIFEST *om, long prev, MANIFEST *safe
 		if (!exists(lat))
 			continue;
 		v_path(r, prev, rel, old);
-		if (exists(old)) {
-			fs_setattr(lat, 0);
+		turn();
+		if (exists(old))
 			fs_remove(lat);
-		} else
-			move(lat, old);
+		else if (move_new(lat, old) < 0) {
+			cut = 2;
+			return;
+		}
 		turn();
 	}
 }
@@ -999,6 +1087,8 @@ static int finish_commit(LREQ *r, long keep, ANS *a)
 		man_free(&safe);
 		if (cut) {
 			man_free(&nm);
+			if (cut == 2)
+				return say(a, 507, "the disk is full\n"), 507;
 			return say(a, 500, "cut short\n"), 500;
 		}
 		if (n >= MAXV)
@@ -1055,6 +1145,8 @@ static int do_commit(LREQ *r, ANS *a)
 	SBUF miss, out;
 	if (keep < 1 || keep > 99)
 		return say(a, 400, "keep out of range\n");
+	if (flush_safe() < 0)
+		return say(a, 507, "the disk is full\n");
 	if (set_dir(r, arg(r, "a"), arg(r, "s"), 0) != 0)
 		return say(a, 409, "no backup begun\n");
 	cat(p, r->dir, "LIST.NEW");
@@ -1175,6 +1267,8 @@ done:
 static int do_abort(LREQ *r, ANS *a)
 {
 	char p[LP];
+	sb_reset(&pend);
+	at_off = -1;
 	if (set_dir(r, arg(r, "a"), arg(r, "s"), 0) == 0) {
 		cat(p, r->dir, "NEW");
 		rmtree(p);
@@ -1197,8 +1291,11 @@ int lg_request(const HTTPREQ *q, SBUF *body, long max, HTTPRESP *rs, char *err, 
 		return 0;
 	}
 	/* the folder chosen must be there: a drive gone, a card out */
-	made[0] = 0;
-	if (!fs_isdir(r.root)) {
+	if (strcmp(r.verb, "put") && strcmp(r.verb, "list"))
+		made[0] = 0;
+	/* (a put or a list comes after its backup's begin, which looked) */
+	if (strcmp(r.verb, "put") && strcmp(r.verb, "list") && !fs_isdir(r.root)) {
+		last_dir[0] = 0;
 		snprintf(err, errlen, "%s\\ can't be reached", r.root);
 		return 0;
 	}

@@ -23,30 +23,68 @@ BSET *sets_chosen(void)
 	return cur >= 0 && cur < nsets ? sets[cur] : 0;
 }
 
-/* the second row: "C:\DOCS, C:\LETTERS, daily 18:00" (the design's words), ", to D:\BACKUP" after it for a set on a drive */
+static void add(char *out, int size, const char *t)
+{
+	int n = (int)strlen(out);
+	while (*t && n < size - 1)
+		out[n++] = *t++;
+	out[n] = 0;
+}
+
+static void two(char *t, int v)
+{
+	t[0] = (char)('0' + (v / 10) % 10);
+	t[1] = (char)('0' + v % 10);
+	t[2] = 0;
+}
+
+/* the second row: "C:\DOCS, C:\LETTERS, daily 18:00" (the design's words), ", to D:\BACKUP" after it for a
+   set on a drive; built by appends, not snprintf: each call took an 8 MHz ST a millisecond and more, and the row is drawn
+   on every choice (9 Dec 2026) */
 static void detail(const BSET *s, char *out, int size)
 {
 	short i;
+	char t[8];
 	out[0] = 0;
-	for (i = 0; i < s->nfolder; i++)
-		snprintf(out + strlen(out), size - strlen(out), "%s%s", i ? ", " : "", s->folder[i]);
+	for (i = 0; i < s->nfolder; i++) {
+		if (i)
+			add(out, size, ", ");
+		add(out, size, s->folder[i]);
+	}
+	if (s->nfolder)
+		add(out, size, ", ");
 	switch (s->when) {
 	case W_DAILY:
-		snprintf(out + strlen(out), size - strlen(out), "%sdaily %02d:%02d", s->nfolder ? ", " : "", s->at_h,
-			 s->at_m);
+		add(out, size, "daily ");
+		two(t, s->at_h);
+		add(out, size, t);
+		add(out, size, ":");
+		two(t, s->at_m);
+		add(out, size, t);
 		break;
 	case W_EVERY:
-		snprintf(out + strlen(out), size - strlen(out), "%severy %d hours", s->nfolder ? ", " : "", s->every);
+		add(out, size, "every ");
+		if (s->every >= 10) {
+			two(t, s->every);
+			add(out, size, t);
+		} else {
+			t[0] = (char)('0' + s->every);
+			t[1] = 0;
+			add(out, size, t);
+		}
+		add(out, size, " hours");
 		break;
 	case W_START:
-		snprintf(out + strlen(out), size - strlen(out), "%sat start", s->nfolder ? ", " : "");
+		add(out, size, "at start");
 		break;
 	default:
-		snprintf(out + strlen(out), size - strlen(out), "%sby hand", s->nfolder ? ", " : "");
+		add(out, size, "by hand");
 	}
 	/* a set on a drive: its folder (decided 9 Dec 2026); a Gateway set as it was */
-	if (s->dest[0])
-		snprintf(out + strlen(out), size - strlen(out), ", to %s", s->dest);
+	if (s->dest[0]) {
+		add(out, size, ", to ");
+		add(out, size, s->dest);
+	}
 }
 
 /* another set chosen in black and white on a 68000: the old set's two rows and the new one's only turned over,

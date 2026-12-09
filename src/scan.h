@@ -65,7 +65,11 @@ int fs_remove(const char *path);
    is path a folder (a drive's root "D:" or "D:\" too)? */
 int fs_rename(const char *from, const char *to);
 int fs_rmdir(const char *dir);
+/* one folder made (its parent there): 0, < 0 an error (there already, or no parent) */
+int fs_mkdir(const char *dir);
 int fs_isdir(const char *path);
+/* fs_write, the file's date and time set before it is closed (a drive's last piece: one open, not two) */
+long fs_write_dated(const char *path, long off, const void *buf, long n, unsigned short date, unsigned short time);
 
 /* the file as it is now (its size, date, time and attributes in e, the name
    left 0): 0, or < 0 when it is gone */
@@ -131,6 +135,8 @@ typedef struct {
 #define SE_MEMORY 1			/* the UI says it in its words */
 
 void scan_begin(SCAN *s, const SCANSET *set, MANIFEST *man);
+/* called every 16 entries scan_step marks, when set (xfer.c: the machine's turns in a big folder) */
+extern void (*scan_turn)(void);
 /* one folder: 1 more to do, 0 done (the Deleted counted), -1 failed (error) */
 int  scan_step(SCAN *s);
 void scan_free(SCAN *s);

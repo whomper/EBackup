@@ -125,6 +125,7 @@ def main():
         line = wait_jobs(2)
         if not line or " r=0 " not in line or " sent=20 " not in line:
             print("FAIL  the backup didn't end well: %s" % line)
+        time.sleep(15)
         r.act("the next set (Big)", speed.KEY, lambda: r.key("Down"))
         r.act("Back up now: one big file", speed.KEY, lambda: r.key("ctrl+b"), job=True, moving=True)
         line = wait_jobs(3)
@@ -135,6 +136,9 @@ def main():
             print("the big file: %s bytes in %s ms, %.1f KB/s" % (f["bytes"], f["ms"],
                   int(f["bytes"]) / 1024.0 / (int(f["ms"]) / 1000.0)), flush=True)
         # to a folder on the drive: the first backup writes 300 files, the next moves 30 old copies
+        # a Gateway backup's end asks the Gateway for the info line's totals at the next quiet turns (network
+        # turns, a job's time): the next key waits for them, as the start does, so they aren't timed as the key's
+        time.sleep(15)
         r.act("the next set (Drive)", speed.KEY, lambda: r.key("Down"))
         r.act("Back up now to the drive: 300 files", speed.KEY, lambda: r.key("ctrl+b"), job=True, moving=True)
         line = wait_jobs(4)

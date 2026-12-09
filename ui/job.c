@@ -178,19 +178,20 @@ void job_start(short cmd)
 	{
 		unsigned short port;
 		const char *base = set_base(s, &port);
-		/* to a drive a piece is what a step reads (no line to fill): 4 KB on a 68000, 16 KB on a 68020 or
-		   better; its write a step of its own */
-		long rstep = get_cookie(0x5F435055L) >= 20 ? 16384L : 4096L;
+		/* to a drive, a piece of 8 KB on a 68000 (read 2 KB a step), 16 KB on a 68020 or better: its
+		   write a step of its own */
+		int fast = get_cookie(0x5F435055L) >= 20;
 		if (bk_begin(&job, base, port, opt.atari, s->name, &walk, opt.keep, opt.clearbit,
-			     port ? piece_size() : rstep)) {
+			     port ? piece_size() : fast ? 16384L : 8192L)) {
 			alert(1, "[3][Not enough memory for|this set's list of files.][ OK ]");
 			bk_free(&job);
 			return;
 		}
 	}
 	job.compare = cmd == C_COMPARE;
-	/* a piece read a part a step: 4 KB on a 68000, 16 KB on a 68020 or better (a step within a job's turn) */
-	job.read_step = get_cookie(0x5F435055L) >= 20 ? 16384L : 4096L;
+	/* a piece read a part a step: 2 KB on a 68000, 16 KB on a 68020 or better (a step within a job's turn) */
+	/* (2 KB, not 4: common's CRC-32 takes an 8 MHz ST some 17 ms a KB, 9 Dec 2026) */
+	job.read_step = get_cookie(0x5F435055L) >= 20 ? 16384L : 2048L;
 	have_job = 1;
 	job_set = s;
 	what = cmd;

@@ -224,6 +224,23 @@ int fs_rename(const char *from, const char *to)
 	return 0;
 }
 
+int fs_mkdir(const char *dir)
+{
+	char parent[256];
+	const char *bs = strrchr(dir, '\\');
+	size_t n = bs ? (size_t)(bs - dir) : 0;
+	if (fake_find(dir))
+		return -36;
+	if (n > 2 && n < sizeof(parent)) {
+		memcpy(parent, dir, n);
+		parent[n] = 0;
+		if (!fake_find(parent))
+			return -34;
+	}
+	fake_add(dir, 0, 0, 0, FA_DIR);
+	return 0;
+}
+
 int fs_rmdir(const char *dir)
 {
 	FAKEFILE *f = fake_find(dir);
@@ -250,4 +267,12 @@ int fs_isdir(const char *path)
 	}
 	f = fake_find(path);
 	return f && (f->attr & FA_DIR);
+}
+
+long fs_write_dated(const char *path, long off, const void *buf, long n, unsigned short date, unsigned short time)
+{
+	long r = fs_write(path, off, buf, n);
+	if (r >= 0)
+		fs_settime(path, date, time);
+	return r;
 }
