@@ -498,6 +498,7 @@ static int exchange(int k, const URLP *p, const HTTPREQ *q, int post, const char
 	c->timeout_ms = q->timeout_ms > 0 ? q->timeout_ms : 60000;
 	SBUF req, line, packed;
 	int ok = 0, closed = 0, tries, flags = q->flags;
+	long lead;
 	int ranged = !post && (q->range_from > 0 || q->range_to != 0);
 	long status = -1;
 	if (ranged)
@@ -538,16 +539,26 @@ static int exchange(int k, const URLP *p, const HTTPREQ *q, int post, const char
 		sb_printf(&req, "Content-Type: %s\r\nContent-Length: %ld\r\n", q->ctype ? q->ctype : "application/json",
 			  post_size(q));
 	sb_adds(&req, "\r\n");
-	/* the body after the head, in the same write when it is a text, on its
-	   own when it is bytes (not copied: a 32 KB piece is some 10 ms of an
-	   8 MHz ST's memory) */
+	/* the body after the head, in the same write when it is a text; bytes
+	   (post_len) not copied whole (a 32 KB piece is some 10 ms of an 8 MHz
+	   ST's memory), but their first ones fill the head's write to
+	   conn_write's 4 KB: the head alone in a write of its own, then the body,
+	   waited for the server's delayed ACK under Nagle on every POST
+	   (EBackup's pieces to the Gateway, 9 Dec 2026) */
 	if (post && !q->post_len)
 		sb_adds(&req, q->post);	/* (not logged: a sign-in's password) */
-	if (!req.s || !conn_write(c, req.s, req.len) || (post && q->post_len > 0 && !conn_write(c, q->post, q->post_len))) {
+	lead = 0;
+	if (post && q->post_len > 0 && req.s && req.len < CONN_PIECE) {
+		lead = q->post_len < CONN_PIECE - req.len ? q->post_len : CONN_PIECE - req.len;
+		if (!sb_add(&req, q->post, lead))
+			lead = 0;
+	}
+	if (!req.s || !conn_write(c, req.s, req.len) ||
+	    (post && q->post_len > lead && !conn_write(c, q->post + lead, q->post_len - lead))) {
 		*again = req.s && may_again && !conn_stop;	/* the line had gone */
 		goto out;
 	}
-	memset(req.s, 0, (size_t)req.len);	/* (the key, a password, not left in memory) */
+	memset(req.s, 0, (size_t)(req.len - lead));	/* (the key, a password, not left in memory: the head's) */
 	/* the status line; 1xx answers are passed over */
 	for (tries = 0; tries < 4; tries++) {
 		if (get_line(c, &line) < 0) {
