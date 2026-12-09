@@ -158,25 +158,27 @@ static char tool_text[NBUT][16];
 #define MIN_W (50 * cw)
 #define MIN_H (16 * ch)
 
+/* the buttons are the AES's, drawn in its own font whatever Options > Font chose: sized by its cell
+   (gl_wchar, gl_hchar), not the window's (an 8x8 font left the labels on the buttons' edges, 9 Dec 2026) */
 static void tool_layout(void)
 {
-	short x, i, bw, th = ch + 8;
+	short x, i, bw, th = gl_hchar + 8;
 	r_tool = mwork;
 	r_tool.h = th;
 	x = text_x(mwork.x + 4);
 	for (i = B_BACKUP; i <= B_NEWSET; i++) {
-		bw = ((short)strlen(label(i)) + 2) * cw;
+		bw = ((short)strlen(label(i)) + 2) * gl_wchar;
 		but[i].x = x;
 		but[i].y = mwork.y + 3;
 		but[i].w = bw;
-		but[i].h = ch + 2;
+		but[i].h = gl_hchar + 2;
 		x = text_x(x + bw + 2);
 	}
-	bw = 6 * cw;
+	bw = 6 * gl_wchar;
 	but[B_STOP].x = (mwork.x + mwork.w - 4 - bw) & ~7;
 	but[B_STOP].y = mwork.y + 3;
 	but[B_STOP].w = bw;
-	but[B_STOP].h = ch + 2;
+	but[B_STOP].h = gl_hchar + 2;
 	/* the Hebrew keyboard's badge, 16 pixels, left of Stop (5.3) */
 	r_badge.w = 16 + 6;
 	r_badge.x = but[B_STOP].x - cw / 2 - r_badge.w;

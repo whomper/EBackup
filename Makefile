@@ -43,7 +43,7 @@ CORE    := manifest scan store xfer restore localgate sched crc32 http conn infl
 ATARI   := libc tos gem fs_tos dirread plat_tos net_tos sting crash bigbuf
 UI      := main win draw font colours sets files job dialogs versions about ebwords \
            text panebar arrowed click iconify offdraw offpage dialog popup mbar aboutbox aboutline alert field \
-           clip clipedit dd hebkey tooltip progbar theme help av notify settings dlgbuild filepick fsel bidi \
+           clip clipedit dd hebkey tooltip progbar theme help av notify settings dlgbuild filepick fsel bidi fontsel \
            cpucheck
 
 OBJDIR  := build

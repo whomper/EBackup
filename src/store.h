@@ -49,6 +49,8 @@ typedef struct {
 	short natfeats;		/* NATFEATS=1: the emulator's console, test rigs only (guidelines 6.5) */
 	short main_x, main_y, main_w, main_h;	/* the window, 0 = not yet placed */
 	short pane_w;		/* the sets pane's width */
+	short font_id, font_pt;	/* the window's text font: VDI font id (1 = system) and size (Options > Font) */
+	char font_name[34];	/* its name, as the INF keeps it (FONT=name,points); "System" for id 1 */
 } OPT;
 
 extern OPT opt;

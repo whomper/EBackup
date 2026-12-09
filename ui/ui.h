@@ -175,7 +175,7 @@ void dlg_shortcuts(void);
 enum {
 	C_NONE, C_ABOUT, C_QUIT, C_SELALL,
 	C_BACKUP, C_COMPARE, C_RESTORE, C_STOP, C_NEWSET, C_EDITSET, C_DELSET,
-	C_SETTINGS, C_LOG, C_HELP, C_KEYS
+	C_SETTINGS, C_FONT, C_LOG, C_HELP, C_KEYS
 };
 void ui_command(short cmd);
 void menu_update(void);
@@ -188,6 +188,8 @@ void font_sys_push(void);
 void font_sys_pop(void);
 void font_on(short h);
 void font_reselect(void);
+void font_menu(void);			/* Options > Font... (font.c) */
+const char *main_prog_dir(void);	/* EBACKUP.PRG's folder */
 #define HM_MAP     0
 #define HM_UNICODE 1
 #define HM_SYSTEM  2

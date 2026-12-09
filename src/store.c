@@ -35,6 +35,9 @@ static void defaults(const char *machine)
 	opt.askover = 1;
 	opt.gateport = 8980;
 	opt.pane_w = 200;
+	opt.font_id = 1;
+	opt.font_pt = 0;	/* the system font at the screen's size */
+	str_copy(opt.font_name, "System", sizeof(opt.font_name));
 }
 
 static short inum(const char *v, short lo, short hi, short def)
@@ -158,6 +161,17 @@ static void set_opt(const char *k, const char *v)
 		opt.accheapkb = inum(v, 0, 16000, 0);
 	else if (!strcmp(k, "log"))
 		opt.log = inum(v, 0, 1, 0);
+	else if (!strcmp(k, "font")) {
+		/* the family's FONT=name,points (EFTP's) */
+		const char *c = strrchr(v, ',');
+		long len = c ? (long)(c - v) : (long)strlen(v);
+		if (len > (long)sizeof(opt.font_name) - 1)
+			len = sizeof(opt.font_name) - 1;
+		memcpy(opt.font_name, v, len);
+		opt.font_name[len] = 0;
+		opt.font_pt = c ? (short)atoi(c + 1) : 0;
+		opt.font_id = !strcmp(opt.font_name, "System") || !opt.font_name[0] ? 1 : 0;	/* 0: by name, later */
+	}
 	else if (!strcmp(k, "natfeats"))
 		opt.natfeats = inum(v, 0, 1, 0);
 	else if (!strcmp(k, "window"))
@@ -300,6 +314,8 @@ static void build(SBUF *b)
 	put_fmt(b, "the window: x,y,width,height in pixels; 0,0,0,0 = let EBackup place it", "WINDOW",
 		"%d,%d,%d,%d", opt.main_x, opt.main_y, opt.main_w, opt.main_h);
 	put_fmt(b, "the sets pane's width, in pixels", "PANES", "%d", opt.pane_w);
+	put_fmt(b, "text font: its name (System = the system font), size in points (system font: 0, 8 small, 16 large)",
+		"FONT", "%s,%d", opt.font_name[0] ? opt.font_name : "System", opt.font_pt);
 	for (i = 0; i < nsets; i++) {
 		const BSET *s = sets[i];
 		sb_adds(b, "; one [SET] part per backup set, up to 16; Backup > New set... makes one\r\n[SET]\r\n\r\n");
@@ -362,6 +378,8 @@ static void settings_sum(unsigned long *sum, long *len)
 	SUM(opt.main_w);
 	SUM(opt.main_h);
 	SUM(opt.pane_w);
+	sum_str(opt.font_name);
+	SUM(opt.font_pt);
 	SUM(nsets);
 	for (i = 0; i < nsets; i++) {
 		const BSET *s = sets[i];

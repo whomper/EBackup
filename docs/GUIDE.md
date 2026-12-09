@@ -212,8 +212,13 @@ back different from the one backed up is not written.
   restoring over a file**.
 - **Gateway**: its address and port.
 
+**Options > Font...** chooses the font of the window's text: the system
+font, small or large, or a fixed-width GDOS font where NVDI or SpeedoGDOS
+is installed. The menus, dialogs and buttons keep the system font.
+
 **Options > Write a log** writes `EBACKUP.LOG` next to the program, for
-finding out what went wrong.
+finding out what went wrong. Each backup and restore ends with a line of
+its time and speed.
 
 ## Keys
 

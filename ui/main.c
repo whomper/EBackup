@@ -39,6 +39,11 @@ short ap_id;
 static short quit;
 static char prog_dir[200];		/* EBACKUP.PRG's folder: help, log, CRASH.LOG */
 
+const char *main_prog_dir(void)
+{
+	return prog_dir;
+}
+
 /* ---------------- help ---------------- */
 
 static void help_key_pressed(void)
@@ -75,8 +80,10 @@ static const MBAR_ITEM m_backup[] = {
 	{ "Delete set...", "Del", C_DELSET },
 	{ 0, 0, 0 }
 };
+/* Settings, Font, a line, the ticks (MENUS 1.5; Font decided 9 Dec 2026, as EFTP's) */
 static const MBAR_ITEM m_opts[] = {
 	{ "Settings...", "^,", C_SETTINGS },
+	{ "Font...", 0, C_FONT },
 	{ "-", 0, 0 },
 	{ "Write a log", 0, C_LOG },
 	{ 0, 0, 0 }
@@ -375,6 +382,7 @@ static void command(short cmd)
 			win_redraw_all();
 		}
 		break;
+	case C_FONT: font_menu(); break;
 	case C_LOG:
 		opt.log = !opt.log;
 		set_logging();

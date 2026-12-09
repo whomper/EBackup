@@ -130,7 +130,7 @@ the approved design: https://claude.ai/artifact/Da2r1FbNvMtmKdzpNeAvpj, every re
   - Info line: "Gateway: ..., connected · 3 sets · 412 MB on the Gateway" (never "Pi", guidelines 7.3).
   - Menu bar: EBackup (About EBackup...) · File (Quit ^Q alone) · Edit (Select all ^A) · Backup (Back up now ^B,
     Compare ^D, Restore... ^R, Stop Undo, a line, New set... ^N, Edit set... ^I, Delete set... Del) · Options
-    (Settings... ^,, a line, Write a log) · Help (EBackup help, Keys...). No Window menu (one window).
+    (Settings... ^,, Font... (decided 9 Dec 2026, as EFTP's), a line, Write a log) · Help (EBackup help, Keys...). No Window menu (one window).
   - Context menus: on a set Back up now, Compare, Restore..., a line, Edit set..., Delete set...; on a compared
     file or folder Restore... (also its double click).
   - Settings: General ("This Atari's name:", "Use the system file selector"), Backup (the mock-up's five),
@@ -169,6 +169,8 @@ the approved design: https://claude.ai/artifact/Da2r1FbNvMtmKdzpNeAvpj, every re
     "[1][Couldn't start EBackup.][ OK ]"; a timed backup that failed: the notification "The backup of Docs|wasn't
     done: <reason>." (else that alert at the next opening). The program's status line in the parallel run:
     "Backing up Docs in E-Backup · 42%", "E-Backup stopped answering; Docs stays due".
+    The status line shows the speed next to the time left, as EFTP's (decided 9 Dec 2026): "Backing up
+    Documents: BUDGET.XLS · 62% · 1 min left · 41 KB/s", the tail always whole.
 
   Phase 1 is shaped to fit it:
   - the backup engine (`src/`) is a core in steps (`bgwork`), with no file open across an event call and its

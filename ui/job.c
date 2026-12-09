@@ -45,7 +45,7 @@ int job_can(short cmd)
 	case C_STOP: return running;
 	case C_ABOUT: case C_HELP: case C_KEYS: return 1;
 	case C_QUIT: return !running || acc_job;	/* the accessory's backup carries on without the program */
-	case C_SETTINGS: case C_LOG: case C_NEWSET: return !running;
+	case C_SETTINGS: case C_FONT: case C_LOG: case C_NEWSET: return !running;
 	case C_SELALL: return files_selected() >= 0 && have_job && !running && job.compare;
 	case C_EDITSET: case C_DELSET: return !running && s;
 	case C_BACKUP: case C_COMPARE: return !running && s && s->nfolder > 0 && (s->dest[0] || opt.gate[0]);
