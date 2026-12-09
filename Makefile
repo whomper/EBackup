@@ -28,12 +28,12 @@ CFLAGS  := -m68000 -Os -fomit-frame-pointer -ffreestanding -fno-builtin \
            -Isrc -Icommon/src -Icommon/atari -Iui -Icommon/ui
 # each function and variable in a section of its own, and the link leaves
 # out those nothing uses (guidelines, the 68000 machines)
-CFLAGS  += -ffunction-sections -fdata-sections $(APPCF)
-# common's dialogs drawn by the CPU on an ST (a program, never an accessory),
-# one click asked of the AES (click.c), and the file dialog's folder mode
-# (Add folder..., To a folder...): as EFTP's and EConvert's
-# (the accessory's build leaves them out: APPCF= there, as EMail check's)
+# the program's dialog flags: common's dialogs drawn by the CPU on an ST (a program, never an accessory), one
+# click asked of the AES (click.c), the file dialog's folder mode (Add folder..., To a folder...), as EFTP's and
+# EConvert's; the accessory's build leaves them out (APPCF= there, as EMail check's). Set before CFLAGS reads it
+# (:= expands at once)
 APPCF   ?= -DDLG_CPU -DDLG_CLICK -DFP_FOLDERS
+CFLAGS  += -ffunction-sections -fdata-sections $(APPCF)
 LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/atari/link.ld \
            -Wl,--build-id=none -Wl,-z,noexecstack -Wl,--no-warn-rwx-segments -Wl,--gc-sections
 

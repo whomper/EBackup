@@ -276,6 +276,39 @@ static void progress(void)
 }
 
 static short counts_due, gateway_due, show_due;
+static unsigned long sched_at;		/* when the schedule was last looked at (job_start_due) */
+
+/* a timed set's failed backup, minutes (0 none), kept by the set's place (sets can be deleted: the name too) */
+static struct {
+	char name[32];
+	long at;
+} tried[MAXSET];
+
+static long tried_at(const BSET *s)
+{
+	short i;
+	for (i = 0; i < MAXSET; i++)
+		if (tried[i].at && !strcmp(tried[i].name, s->name))
+			return tried[i].at;
+	return 0;
+}
+
+static void tried_set(const BSET *s, long at)
+{
+	short i, free_i = -1;
+	for (i = 0; i < MAXSET; i++) {
+		if (tried[i].at && !strcmp(tried[i].name, s->name)) {
+			tried[i].at = at;
+			return;
+		}
+		if (!tried[i].at && free_i < 0)
+			free_i = i;
+	}
+	if (at && free_i >= 0) {
+		str_copy(tried[free_i].name, s->name, sizeof(tried[free_i].name));
+		tried[free_i].at = at;
+	}
+}
 
 /* the Ver. column: what each file has on the Gateway (one question after a Compare) */
 static void counts(void)
@@ -352,14 +385,16 @@ static void finished(int r)
 	if (what != C_COMPARE) {
 		bk_free(&job);
 		have_job = 0;
+		PFTIME now;
+		pf_now(&now);
 		if (r == 0) {
-			PFTIME now;
 			gateway_due = 1;	/* what the Gateway holds now: asked at the next quiet turn */
 			/* the schedule counts from it (the accessory's too: EBACKUP.INF's LAST=) */
-			pf_now(&now);
 			job_set->last = sched_minutes(&now);
+			tried_set(job_set, 0);
 			store_save();
-		}
+		} else if (job.error != XE_STOPPED)
+			tried_set(job_set, sched_minutes(&now));
 	}
 	conn_stop = 0;
 	menu_update();		/* (the toolbar's buttons from the next turn: main.c, toolbar_pending) */
@@ -521,6 +556,28 @@ int job_start_due(void)
 			sets_choose(s);
 			job_start(C_BACKUP);
 			return 1;
+		}
+	}
+	/* the sets at their times while the program runs (phase 2: the accessory stands aside meanwhile, and
+	   on a 1 MB machine there is none): looked at every 30 s */
+	if (!running && pf_ms() - sched_at >= 30000UL) {
+		PFTIME t;
+		long now;
+		short i;
+		sched_at = pf_ms();
+		pf_now(&t);
+		now = sched_minutes(&t);
+		for (i = 0; i < nsets; i++) {
+			BSET c = *sets[i];
+			if (c.when != W_DAILY && c.when != W_EVERY)
+				continue;
+			if (tried_at(sets[i]) > c.last)
+				c.last = tried_at(sets[i]);	/* failed: at its next time, not again at once */
+			if (sched_due(&c, now, 1)) {
+				sets_choose(sets[i]);
+				job_start(C_BACKUP);
+				return 1;
+			}
 		}
 	}
 	return 0;
