@@ -17,6 +17,7 @@
 #include "filepick.h"
 #include "conn.h"
 #include "http.h"
+#include "localgate.h"
 #include "util.h"
 
 #define MAXV 99			/* versions listed (Keep up to 99) */
@@ -35,15 +36,13 @@ static short nv;
 static char fp_dir[FP_PATH], fp_recent[FP_RECENT][FP_PATH];
 
 /* a GET of the Gateway's, its answer in body: 1 when 200 */
-static int ask(const char *what, const char *set, const char *v, const char *p, SBUF *body, long max)
+static int ask(const char *what, const BSET *set, const char *v, const char *p, SBUF *body, long max)
 {
 	char url[600], err[100];
 	HTTPREQ q;
 	HTTPRESP rs;
 	int ok;
-	snprintf(url, sizeof(url), "http://%s:%u/v1/%s", opt.gate, opt.gateport, what);
-	url_add(url, sizeof(url), "a", opt.atari);
-	url_add(url, sizeof(url), "s", set);
+	set_url(set, what, url, sizeof(url));
 	if (v)
 		url_add(url, sizeof(url), "v", v);
 	if (p)
@@ -54,12 +53,12 @@ static int ask(const char *what, const char *set, const char *v, const char *p, 
 	q.timeout_ms = 15000;
 	sb_init(body);
 	busy(1);
-	ok = http_request(&q, body, max, &rs, err, sizeof(err)) && rs.status == 200;
+	ok = gate_request(&q, body, max, &rs, err, sizeof(err)) && rs.status == 200;
 	busy(0);
 	conn_stop = 0;
 	if (!ok) {
 		sb_free(body);
-		alert(1, "[3][The Gateway doesn't answer:|is it on?][ OK ]");
+		where_alert(set);
 	}
 	return ok;
 }
@@ -229,6 +228,7 @@ void restore_start(void)
 	char name[40], to[FP_PATH], where[FP_PATH];
 	const char *strip = "";
 	short folder = 0, k, file;
+	int k2;
 	long i, len;
 	if (!s || !job_can(C_RESTORE))
 		return;
@@ -239,7 +239,7 @@ void restore_start(void)
 		alert(1, "[3][Not enough memory for|this set's list of files.][ OK ]");
 		return;
 	}
-	if (!ask(file ? "history" : "versions", s->name, 0, file ? picked[0] : 0, &body, 1L << 15))
+	if (!ask(file ? "history" : "versions", s, 0, file ? picked[0] : 0, &body, 1L << 15))
 		return;
 	read_versions(body.s, file, file && fs_stat(picked[0], &now) == 0 ? &now : 0);
 	sb_free(&body);
@@ -248,7 +248,10 @@ void restore_start(void)
 	else
 		str_copy(name, s->name, sizeof(name));
 	if (!nv) {
-		alert(1, "[1][%s isn't on the|Gateway yet.][ OK ]", name);	/* decided 8 Dec 2026 */
+		if (s->dest[0])
+			alert(1, "[1][%s isn't in|%s yet.][ OK ]", name, set_where(s));
+		else
+			alert(1, "[1][%s isn't on the|Gateway yet.][ OK ]", name);	/* decided 8 Dec 2026 */
 		return;
 	}
 	k = versions_dialog(name, &folder);
@@ -265,7 +268,7 @@ void restore_start(void)
 		/* below the folder: what was chosen from the pane's folder down, a whole set from its drive's root down */
 		strip = npicked ? files_here() : "";
 	}
-	if (!ask("manifest", s->name, vr[k].version, 0, &body, 0x7fffffffL))
+	if (!ask("manifest", s, vr[k].version, 0, &body, 0x7fffffffL))
 		return;
 	len = body.len;
 	if (!man_parse(&m, sb_steal(&body), len)) {
@@ -273,7 +276,12 @@ void restore_start(void)
 		return;
 	}
 	rs = job_restore_slot();
-	if (rs_begin(rs, opt.gate, opt.gateport, opt.atari, s->name, vr[k].version, opt.askover, 0) != 0) {
+	{
+		unsigned short port;
+		const char *base = set_base(s, &port);
+		k2 = rs_begin(rs, base, port, opt.atari, s->name, vr[k].version, opt.askover, 0);
+	}
+	if (k2 != 0) {
 		man_free(&m);
 		alert(1, "[3][Not enough memory for|this set's list of files.][ OK ]");
 		return;

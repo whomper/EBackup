@@ -326,7 +326,9 @@ static void delete_set(void)
 	if (!s)
 		return;
 	/* decided 8 Dec 2026: Cancel the default */
-	if (alert(2, "[2][Delete the set %s?|Its backups stay on|the Gateway.][ Delete | Cancel ]", s->name) != 1)
+	if (s->dest[0] ? alert(2, "[2][Delete the set %s?|Its backups stay in|%s.][ Delete | Cancel ]", s->name,
+			       set_where(s)) != 1 :
+			 alert(2, "[2][Delete the set %s?|Its backups stay on|the Gateway.][ Delete | Cancel ]", s->name) != 1)
 		return;
 	set_delete(s);
 	store_save();

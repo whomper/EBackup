@@ -12,6 +12,7 @@
 #include "ui.h"
 #include "settings.h"
 #include "dlgbuild.h"
+#include "field.h"
 #include "dialog.h"
 #include "filepick.h"
 #include "util.h"
@@ -143,7 +144,7 @@ static void unpress(OBJECT *t, short o)
 #define SW 46			/* the dialog's width, characters */
 #define SROWS 5			/* folder rows shown */
 
-static char f_name[32], f_leave[64], f_hh[3], f_mm[3], f_every[3];
+static char f_name[32], f_leave[64], f_hh[3], f_mm[3], f_every[3], f_dest[FOLDERLEN];
 static char f_rows[MAXFOLDER][FOLDERLEN];
 static short f_n, f_sel = -1;
 static char fp_dir[FP_PATH], fp_recent[FP_RECENT][FP_PATH];
@@ -153,20 +154,22 @@ int dlg_set(BSET *s, int is_new)
 	DLGB b;
 	OBJECT *t;
 	short o_row[SROWS], o_add, o_remove, o_name, o_hand, o_daily, o_every, o_start, o_ok, o_cancel, i, r, y;
+	short o_gate, o_dir, o_dest, o_pick;
 	short when;
 	(void)is_new;
-	if (!db_alloc(&b, 64, 24, 0, 0, 0))
+	if (!db_alloc(&b, 72, 26, 0, 1, 0))
 		return 0;
 	str_copy(f_name, s->name, sizeof(f_name));
 	str_copy(f_leave, s->leaveout, sizeof(f_leave));
 	snprintf(f_hh, sizeof(f_hh), "%02d", s->at_h);
 	snprintf(f_mm, sizeof(f_mm), "%02d", s->at_m);
 	snprintf(f_every, sizeof(f_every), "%d", s->every);
+	str_copy(f_dest, s->dest, sizeof(f_dest));
 	for (f_n = 0; f_n < s->nfolder; f_n++)
 		str_copy(f_rows[f_n], s->folder[f_n], FOLDERLEN);
 	f_sel = -1;
 	when = s->when;
-	db_begin(&b, SW, 20);
+	db_begin(&b, SW, 23);
 	db_band(&b, SW, " Backup set");
 	o_name = db_text(&b, 2, 2, "Name:");
 	o_name = db_field(&b, 9, 2, f_name, 24, 'X');
@@ -178,7 +181,13 @@ int dlg_set(BSET *s, int is_new)
 	o_remove = db_button(&b, 18, 11, 10, "Remove", EXIT);
 	db_text(&b, 2, 13, "Leave out:");
 	db_field(&b, 13, 13, f_leave, 30, 'X');
-	y = 15;
+	/* where to (decided 9 Dec 2026): the Gateway, or a folder on a drive */
+	db_text(&b, 2, 15, "Back up to:");
+	o_gate = db_button(&b, 14, 15, 15, "the Gateway", SELECTABLE | TOUCHEXIT);
+	o_dir = db_button(&b, 14, 16, 12, "a folder", SELECTABLE | TOUCHEXIT);
+	o_dest = db_framed(&b, db_long(&b, 27, 16, f_dest, 12, FOLDERLEN - 1, 0));
+	o_pick = db_button(&b, 41, 16, 3, "...", EXIT);
+	y = 18;
 	o_hand = db_button(&b, 2, y, 10, "By hand", SELECTABLE | RBUTTON | TOUCHEXIT);
 	o_daily = db_button(&b, 13, y, 10, "Daily at", SELECTABLE | RBUTTON | TOUCHEXIT);
 	db_field(&b, 24, y, f_hh, 2, '9');
@@ -188,11 +197,12 @@ int dlg_set(BSET *s, int is_new)
 	db_field(&b, 13, y + 1, f_every, 2, '9');
 	db_text(&b, 16, y + 1, "hours");
 	o_start = db_button(&b, 24, y + 1, 10, "At start", SELECTABLE | RBUTTON | TOUCHEXIT);
-	o_cancel = db_button(&b, SW - 24, 18, 10, "Cancel", SELECTABLE | EXIT);
-	o_ok = db_button(&b, SW - 12, 18, 10, "OK", SELECTABLE | EXIT | DEFAULT);
+	o_cancel = db_button(&b, SW - 24, 21, 10, "Cancel", SELECTABLE | EXIT);
+	o_ok = db_button(&b, SW - 12, 21, 10, "OK", SELECTABLE | EXIT | DEFAULT);
 	db_end(&b);
 	t = b.tree;
 	t[when == W_DAILY ? o_daily : when == W_EVERY ? o_every : when == W_START ? o_start : o_hand].ob_state |= SELECTED;
+	t[f_dest[0] ? o_dir : o_gate].ob_state |= SELECTED;
 	dlg_name("Backup set");
 	run_open(t);
 	for (;;) {
@@ -250,6 +260,39 @@ int dlg_set(BSET *s, int is_new)
 		}
 		if (r == o_hand || r == o_daily || r == o_every || r == o_start)
 			continue;
+		if (r == o_gate || r == o_dir) {
+			/* the two are one choice (their own, apart from When's) */
+			t[o_gate].ob_state = (short)((t[o_gate].ob_state & ~SELECTED) | (r == o_gate ? SELECTED : 0));
+			t[o_dir].ob_state = (short)((t[o_dir].ob_state & ~SELECTED) | (r == o_dir ? SELECTED : 0));
+			dlg_draw(t, o_gate);
+			dlg_draw(t, o_dir);
+			continue;
+		}
+		if (r == o_pick) {
+			static const FP_SPEC spec = { "Back up to", FP_CHOOSE_OK, "No folder backed up to yet", 0, 0, 0 };
+			char path[FP_PATH];
+			unpress(t, o_pick);
+			if (filepick_folder(&spec, fp_dir, fp_recent, path, sizeof(path), 0)) {
+				size_t n = strlen(path);
+				if (n > 3 && path[n - 1] == '\\')
+					path[n - 1] = 0;
+				str_copy(f_dest, path, sizeof(f_dest));
+				{
+					/* the long field shows its new text from its end */
+					LFIELD *lf = lf_of(t, o_dest);
+					if (lf) {
+						lf_end(lf);
+						lf_view(lf);
+					}
+					dlg_draw(t, o_dest);
+				}
+				t[o_gate].ob_state &= ~SELECTED;
+				t[o_dir].ob_state |= SELECTED;
+				dlg_draw(t, o_gate);
+				dlg_draw(t, o_dir);
+			}
+			continue;
+		}
 		if (r == o_ok) {
 			long hh = atol(f_hh), mm = atol(f_mm), ev = atol(f_every);
 			if (!f_name[0]) {
@@ -259,6 +302,12 @@ int dlg_set(BSET *s, int is_new)
 			}
 			if ((t[o_daily].ob_state & SELECTED) && (hh > 23 || mm > 59)) {
 				alert(1, "[1][A time from 00:00 to 23:59.][ OK ]");
+				unpress(t, o_ok);
+				continue;
+			}
+			if ((t[o_dir].ob_state & SELECTED) &&
+			    !(((f_dest[0] & ~0x20) >= 'A' && (f_dest[0] & ~0x20) <= 'Z') && f_dest[1] == ':')) {
+				alert(1, "[1][Choose the folder to|back up to.][ OK ]");
 				unpress(t, o_ok);
 				continue;
 			}
@@ -277,6 +326,13 @@ int dlg_set(BSET *s, int is_new)
 			s->at_h = (short)hh;
 			s->at_m = (short)mm;
 			s->every = (short)(ev ? ev : 4);
+			if (t[o_dir].ob_state & SELECTED) {
+				size_t n = strlen(f_dest);
+				if (n > 3 && f_dest[n - 1] == '\\')
+					f_dest[n - 1] = 0;
+				str_copy(s->dest, f_dest, sizeof(s->dest));
+			} else
+				s->dest[0] = 0;
 			dlg_close();
 			db_free(&b);
 			return 1;

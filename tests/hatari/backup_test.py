@@ -19,6 +19,9 @@ program says each job's end on the console ("EBACKUP job ...").
 A screenshot after each step in WORK/shots. Hatari's emulated C: keeps no archive bit (tests/hatari/archbit.py):
 the date and size find the changes here.
 
+With EB_LOCAL=1 the set backs up to a folder on the Atari's own drive instead, C:\\BACKUP (TO= in the INF,
+decided 9 Dec 2026), with no network at all: the same steps, the store looked at in the folder (LATEST, VERSIONS).
+
     backup_test.py WORK [MACHINE]          (ST by default: TOS 1.04, 8 MHz)
 """
 import os
@@ -79,6 +82,16 @@ def fields(line):
     return {k: v for k, v in (x.split("=", 1) for x in head if "=" in x)}
 
 
+def versions(r, store, local):
+    """the set's versions, oldest first: the Gateway's folders, or the drive's VERSIONS lines"""
+    if local:
+        p = os.path.join(r.hd, "BACKUP", "DOCUMENT", "VERSIONS")
+        return [l.split("\t")[1] for l in open(p).read().splitlines() if l.count("\t") >= 3] \
+            if os.path.isfile(p) else []
+    d = os.path.join(store, "Rig", "Documents")
+    return sorted(v for v in os.listdir(d) if v[0] == "2") if os.path.isdir(d) else []
+
+
 def main():
     work = os.path.abspath(sys.argv[1])
     machine = sys.argv[2] if len(sys.argv) > 2 else "ST"
@@ -89,13 +102,18 @@ def main():
                             env=dict(os.environ, PYTHONPATH=os.path.join(ROOT, "gateway")),
                             stderr=open(os.path.join(tempfile.gettempdir(), "ebackup-rig-gate.log"), "w"))
     nvdi = os.environ.get("AERA_WITH_NVDI") == "1"	# the reference Falcon runs NVDI
-    r = speed.Rig(os.path.join(work, machine.replace(":", "-") + ("-nvdi" if nvdi else "")), machine, nvdi=nvdi,
-                  display=":95")
+    local = os.environ.get("EB_LOCAL") == "1"
+    r = speed.Rig(os.path.join(work, machine.replace(":", "-") + ("-nvdi" if nvdi else "") + ("-local" if local else "")),
+                  machine, nvdi=nvdi, display=":95")
     try:
-        r.extra += r.m.network()
+        if not local:
+            r.extra += r.m.network()
         r.put(os.path.join(ROOT, "binary", "ebackup.prg"), "EBACKUP")
         r.write("EBACKUP.INF", "[OPTIONS]\nATARI=Rig\nGATE=127.0.0.1\nGATEPORT=%d\nNATFEATS=1\n"
-                               "[SET]\nNAME=Documents\nFOLDER=C:\\DOCS\nLEAVEOUT=*.BAK\nWHEN=hand\n" % port)
+                               "[SET]\nNAME=Documents\nFOLDER=C:\\DOCS\nLEAVEOUT=*.BAK\nWHEN=hand\n%s" %
+                (port, "TO=C:\\BACKUP\n" if local else ""))
+        if local:
+            os.makedirs(os.path.join(r.hd, "BACKUP"))
         docs = os.path.join(r.hd, "DOCS")
         os.makedirs(os.path.join(docs, "SUB"))
         data = {"BUDGET.XLS": os.urandom(40000), "NOTES.DOC": b"notes " * 200, "EMPTY.TXT": b"",
@@ -114,11 +132,14 @@ def main():
         f = fields(line or "")
         check(line and f.get("r") == "0" and f.get("sent") == "4" and f.get("new") == "4",
               "%s: ^B, the first backup: 4 files sent (%s)" % (what, line))
-        vs = sorted(v for v in os.listdir(os.path.join(store, "Rig", "Documents")) if v[0] == "2") \
-            if os.path.isdir(os.path.join(store, "Rig", "Documents")) else []
-        same = vs and all(open(os.path.join(store, "Rig", "Documents", vs[0], "C", "DOCS", n), "rb").read() == d
+        vs = versions(r, store, local)
+        here = os.path.join(r.hd, "BACKUP", "DOCUMENT", "LATEST") if local else \
+            os.path.join(store, "Rig", "Documents", vs[0]) if vs else ""
+        same = vs and all(os.path.isfile(os.path.join(here, "C", "DOCS", n)) and
+                          open(os.path.join(here, "C", "DOCS", n), "rb").read() == d
                           for n, d in data.items() if not n.endswith(".BAK"))
-        check(len(vs) == 1 and same, "the Gateway's version holds each file byte for byte, not OLD.BAK (%s)" % vs)
+        check(len(vs) == 1 and same, "the %s's version holds each file byte for byte, not OLD.BAK (%s)" %
+              ("folder" if local else "Gateway", vs))
 
         r.key("ctrl+d")
         line = wait_job(r, 2)
@@ -143,8 +164,12 @@ def main():
         r.shot("5-backed-up-again")
         f = fields(line or "")
         check(line and f.get("r") == "0" and f.get("sent") == "2", "^B again: the 2 sent (%s)" % line)
-        vs = sorted(v for v in os.listdir(os.path.join(store, "Rig", "Documents")) if v[0] == "2")
-        check(len(vs) == 2, "the Gateway keeps 2 versions (%s)" % vs)
+        vs = versions(r, store, local)
+        check(len(vs) == 2, "the %s keeps 2 versions (%s)" % ("folder" if local else "Gateway", vs))
+        if local:
+            old = os.path.join(r.hd, "BACKUP", "DOCUMENT", "V", "00000001", "C", "DOCS", "NOTES.DOC")
+            check(os.path.isfile(old) and open(old, "rb").read() == b"notes " * 200,
+                  "the folder: NOTES.DOC's first copy moved into V\\00000001")
         os.remove(os.path.join(docs, "NOTES.DOC"))
         with open(os.path.join(docs, "BUDGET.XLS"), "wb") as fh:
             fh.write(b"spoilt")

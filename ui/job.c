@@ -13,6 +13,7 @@
 #include "ui.h"
 #include "conn.h"
 #include "http.h"
+#include "localgate.h"
 #include "progbar.h"
 #include "util.h"
 #include "../src/plat.h"
@@ -43,8 +44,8 @@ int job_can(short cmd)
 	case C_QUIT: case C_SETTINGS: case C_LOG: case C_NEWSET: return !running;
 	case C_SELALL: return files_selected() >= 0 && have_job && !running && job.compare;
 	case C_EDITSET: case C_DELSET: return !running && s;
-	case C_BACKUP: case C_COMPARE: return !running && s && s->nfolder > 0 && opt.gate[0];
-	case C_RESTORE: return !running && s && opt.gate[0];
+	case C_BACKUP: case C_COMPARE: return !running && s && s->nfolder > 0 && (s->dest[0] || opt.gate[0]);
+	case C_RESTORE: return !running && s && (s->dest[0] || opt.gate[0]);
 	}
 	return 0;
 }
@@ -141,6 +142,8 @@ static long piece_size(void)
 	return st < 600L * 1024 ? 8192L : 32768L;
 }
 
+static char skip[FOLDERLEN];
+
 void job_start(short cmd)
 {
 	BSET *s = sets_chosen();
@@ -159,11 +162,19 @@ void job_start(short cmd)
 	walk.nroots = s->nfolder;
 	walk.leaveout = s->leaveout;
 	walk.datesize = opt.datesize;
-	if (bk_begin(&job, opt.gate, opt.gateport, opt.atari, s->name, &walk, opt.keep, opt.clearbit,
-		     piece_size())) {
-		alert(1, "[3][Not enough memory for|this set's list of files.][ OK ]");
-		bk_free(&job);
-		return;
+	/* a set backed up to a folder on a drive never takes that folder in */
+	str_copy(skip, s->dest, sizeof(skip));
+	if (strlen(skip) > 3 && skip[strlen(skip) - 1] == '\\')
+		skip[strlen(skip) - 1] = 0;
+	walk.skip = skip[0] ? skip : 0;
+	{
+		unsigned short port;
+		const char *base = set_base(s, &port);
+		if (bk_begin(&job, base, port, opt.atari, s->name, &walk, opt.keep, opt.clearbit, piece_size())) {
+			alert(1, "[3][Not enough memory for|this set's list of files.][ OK ]");
+			bk_free(&job);
+			return;
+		}
 	}
 	job.compare = cmd == C_COMPARE;
 	/* a piece read a part a step: 4 KB on a 68000, 16 KB on a 68020 or better (a step within a job's turn) */
@@ -233,19 +244,17 @@ static short counts_due, gateway_due, show_due;
 /* the Ver. column: what each file has on the Gateway (one question after a Compare) */
 static void counts(void)
 {
-	char url[200], err[100];
+	char url[600], err[100];
 	SBUF body;
 	HTTPREQ q;
 	HTTPRESP rs;
-	snprintf(url, sizeof(url), "http://%s:%u/v1/counts", opt.gate, opt.gateport);
-	url_add(url, sizeof(url), "a", opt.atari);
-	url_add(url, sizeof(url), "s", job_set->name);
+	set_url(job_set, "counts", url, sizeof(url));
 	memset(&q, 0, sizeof(q));
 	q.url = url;
 	q.flags = HTTP_ANY;
 	q.timeout_ms = 15000;
 	sb_init(&body);
-	if (http_request(&q, &body, 1L << 20, &rs, err, sizeof(err)) && rs.status == 200)
+	if (gate_request(&q, &body, 1L << 20, &rs, err, sizeof(err)) && rs.status == 200)
 		files_counts(sb_steal(&body));
 	else
 		files_counts(0);
@@ -286,11 +295,22 @@ static void finished(int r)
 	}
 	if (r < 0) {
 		switch (job.error) {
-		case XE_GATE: alert(1, "[3][The Gateway doesn't answer:|is it on?][ OK ]"); break;
-		case XE_FULL: alert(1, "[3][The Gateway's disk is full.|The backup stopped; what|was sent is kept.][ OK ]"); break;
+		case XE_GATE: where_alert(job_set); break;
+		case XE_FULL:
+			if (job_set->dest[0])
+				alert(1, "[3][The disk %.2s is full.|The backup stopped; what|was sent is kept.][ OK ]",
+				      job_set->dest);
+			else
+				alert(1, "[3][The Gateway's disk is full.|The backup stopped; what|was sent is kept.][ OK ]");
+			break;
 		case XE_MEMORY: alert(1, "[3][Not enough memory for|this set's list of files.][ OK ]"); break;
 		case XE_REFUSED:
-		case XE_ANSWER: alert(1, "[3][The Gateway refused the|backup:|%s][ OK ]", job.why); break;
+		case XE_ANSWER:
+			if (job_set->dest[0])
+				alert(1, "[3][%s refused the|backup:|%s][ OK ]", set_where(job_set), job.why);
+			else
+				alert(1, "[3][The Gateway refused the|backup:|%s][ OK ]", job.why);
+			break;
 		}
 	}
 	if (what != C_COMPARE) {
@@ -359,11 +379,16 @@ static void r_finished(int r)
 	}
 	if (r < 0) {
 		switch (rjob.error) {
-		case XE_GATE: alert(1, "[3][The Gateway doesn't answer:|is it on?][ OK ]"); break;
+		case XE_GATE: where_alert(job_set); break;
 		case XE_MEMORY: alert(1, "[3][Not enough memory for|this set's list of files.][ OK ]"); break;
 		/* decided 8 Dec 2026 */
 		case XE_DISK: alert(1, "[3][The Atari's disk refused|to write %s.][ OK ]", base_name(rjob.why)); break;
-		case XE_REFUSED: alert(1, "[3][The Gateway refused the|restore:|%s][ OK ]", rjob.why); break;
+		case XE_REFUSED:
+			if (job_set && job_set->dest[0])
+				alert(1, "[3][%s refused the|restore:|%s][ OK ]", set_where(job_set), rjob.why);
+			else
+				alert(1, "[3][The Gateway refused the|restore:|%s][ OK ]", rjob.why);
+			break;
 		case XE_ANSWER: alert(1, "[3][A file came back different|from the one backed up:|it was not written.][ OK ]"); break;
 		}
 	}
@@ -457,4 +482,39 @@ int job_start_due(void)
 		}
 	}
 	return 0;
+}
+
+void set_url(const BSET *s, const char *what, char *url, long size)
+{
+	unsigned short port;
+	const char *base = set_base(s, &port);
+	if (port)
+		snprintf(url, size, "http://%s:%u/v1/%s", base, port, what);
+	else
+		snprintf(url, size, "%s/v1/%s", base, what);
+	url_add(url, size, "a", opt.atari);
+	url_add(url, size, "s", s->name);
+}
+
+const char *set_where(const BSET *s)
+{
+	static char w[32];
+	long n;
+	if (!s || !s->dest[0])
+		return "the Gateway";
+	n = (long)strlen(s->dest);
+	/* an alert's line is 30 characters: a long folder's start and its end */
+	if (n + 1 <= 26)
+		snprintf(w, sizeof(w), "%s%s", s->dest, s->dest[n - 1] == '\\' ? "" : "\\");
+	else
+		snprintf(w, sizeof(w), "%.3s...%s\\", s->dest, s->dest + n - 18 + (s->dest[n - 1] == '\\'));
+	return w;
+}
+
+void where_alert(const BSET *s)
+{
+	if (s && s->dest[0])
+		alert(1, "[3][%s can't be reached:|is the disk in?][ OK ]", set_where(s));
+	else
+		alert(1, "[3][The Gateway doesn't answer:|is it on?][ OK ]");
 }

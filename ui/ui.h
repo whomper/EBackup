@@ -152,6 +152,13 @@ void job_at_start(void);		/* the sets due at the start, from now */
 int  job_start_due(void);		/* the next of them started: 1; a question to the Gateway asked: 2 */
 RESTORE *job_restore_slot(void);	/* the Restore job.c runs, to fill (rs_begin, rs_add) */
 void job_restore(BSET *s, const char *where);	/* run it ("Restored 3 files to WHERE") */
+/* a set's request url: the Gateway's (http://ADDRESS:PORT/v1/WHAT) or its folder's on a drive
+   (file:D:\BACKUP/v1/WHAT, src/localgate.h), a and s added */
+void set_url(const BSET *s, const char *what, char *url, long size);
+/* where a set's backups are, for an alert: "the Gateway", or its folder ("D:\BACKUP\", shortened to fit) */
+const char *set_where(const BSET *s);
+/* the alert when that place doesn't answer (the Gateway off, a drive gone) */
+void where_alert(const BSET *s);
 void restore_start(void);		/* Restore...: what is chosen, its versions, the dialog */
 
 /* dialogs (dialogs.c) */

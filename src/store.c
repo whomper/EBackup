@@ -169,6 +169,24 @@ static void set_key(BSET *s, const char *k, const char *v)
 		str_copy(s->leaveout, v, sizeof(s->leaveout));
 	else if (!strcmp(k, "when"))
 		when_parse(s, v);
+	else if (!strcmp(k, "to"))
+		str_copy(s->dest, v, sizeof(s->dest));
+}
+
+const char *set_base(const BSET *s, unsigned short *port)
+{
+	static char base[FOLDERLEN + 8];
+	if (s && s->dest[0]) {
+		long n;
+		snprintf(base, sizeof(base), "file:%s", s->dest);
+		n = (long)strlen(base);
+		if (n > 8 && base[n - 1] == '\\')		/* "file:D:\BACKUP\" -> without the last '\' ("D:\" stays) */
+			base[n - 1] = 0;
+		*port = 0;
+		return base;
+	}
+	*port = opt.gateport;
+	return opt.gate;
 }
 
 void store_init(const char *path, const char *machine)
@@ -276,6 +294,7 @@ static void build(SBUF *b)
 		put_str(b, "what is left out: names of files and folders, * and ? allowed", "LEAVEOUT", s->leaveout);
 		when_text(s, w, sizeof(w));
 		put_str(b, "when: hand, daily 18:00, every 4 (hours) or start", "WHEN", w);
+		put_str(b, "where it is backed up: empty for the Gateway, or a folder on a drive (D:\\BACKUP)", "TO", s->dest);
 	}
 }
 
@@ -328,6 +347,7 @@ static void settings_sum(unsigned long *sum, long *len)
 			sum_str(s->folder[j]);
 		sum_str(s->leaveout);
 		SUM(s->when);
+		sum_str(s->dest);
 		if (s->when == W_DAILY) {
 			SUM(s->at_h);
 			SUM(s->at_m);

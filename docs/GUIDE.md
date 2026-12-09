@@ -1,21 +1,24 @@
 # EBackup user guide
 
 EBackup backs up the folders and files of your Atari to the Gateway's
-storage on your home network, and brings them back. It copies only what
-changed since the last backup, keeps several versions of each backup on
-the Gateway, shows what is new, changed or deleted, and restores a file,
-a folder or a whole set, as it is now or as it was.
+storage on your home network, or to a folder on a drive of its own, and
+brings them back. It copies only what changed since the last backup,
+keeps several versions of each backup, shows what is new, changed or
+deleted, and restores a file, a folder or a whole set, as it is now or as
+it was.
 
 ## What you need
 
 - An Atari: ST (a 1 MB ST too), STE, Mega ST/STE, TT, Falcon, or a
   FireBee, with TOS 1.04 or newer, EmuTOS, MagiC or MiNT, and a screen
   of at least 640×200 (ST medium)
-- A TCP/IP stack: **STinG** on plain TOS, or **MiNTnet** under FreeMiNT,
-  or MagiC-Net
-- The **AERA Gateway** 1.83 or newer on your home network, with its
-  backup service installed: see
-  [The Gateway](#the-gateway)
+- For backups to the Gateway: a TCP/IP stack (**STinG** on plain TOS,
+  **MiNTnet** under FreeMiNT, or MagiC-Net) and the **AERA Gateway**
+  1.83 or newer on your home network, with its backup service installed:
+  see [The Gateway](#the-gateway)
+- For backups to a drive: a second partition, a USB or CF card, or any
+  drive the Atari can write: see
+  [Backing up to a drive](#backing-up-to-a-drive)
 - Under TOS, Atari's `FOLDR100.PRG` in your `AUTO` folder, renamed for
   more room (`FOLDR400.PRG`): TOS keeps an entry for every folder a
   program has looked into, and a backup looks into many
@@ -56,12 +59,30 @@ The info line at the top of the window says whether the Gateway
 answers, how many sets there are, and how much they hold on the
 Gateway.
 
+## Backing up to a drive
+
+A set can be backed up to a folder on a drive instead of the Gateway:
+in the set's dialog, **Back up to: a folder**, and type the folder or
+choose it with **...**. No network is needed for it.
+
+The folder holds the newest backup as plain files, which you can open
+from the desktop: `D:\BACKUP\DOCUMENT\LATEST\C\DOCS\LETTER.TXT`. When a
+file changes or is deleted, its old copy is moved into the folder of
+the version before (`V\00000003`), so each version takes only the room
+of what changed, on any disk, FAT included. **Keep up to N versions**
+holds here as on the Gateway.
+
+EBackup never backs up its own backup folder, even when it is inside a
+folder of the set. A drive keeps the names DOS gives files (8 letters,
+a dot and 3): under MiNT, a file with a longer name on a disk that has
+them can't be backed up to a FAT drive.
+
 ## Backup sets
 
 A backup set is what is backed up together: up to 8 folders, the files
 to leave out, and when. **Backup > New set...** (^N) makes one,
 **Edit set...** (^I) changes the chosen one, **Delete set...** (Del)
-removes it from the list; its backups stay on the Gateway.
+removes it from the list; its backups stay where they are.
 
 - **Name**: what the set is called, here and on the Gateway.
 - **Folders**: **Add folder...** picks one; everything in it is backed
@@ -69,6 +90,8 @@ removes it from the list; its backups stay on the Gateway.
   `C:\*.ACC`, takes only those files of that folder.
 - **Leave out**: names of files and folders not to back up, with `*`
   and `?`, separated by spaces: `*.BAK *.TMP`.
+- **Back up to**: **the Gateway**, or **a folder** on a drive (see
+  [Backing up to a drive](#backing-up-to-a-drive)).
 - **When**: **By hand**, **Daily at** a time, **Every** so many hours,
   or **At start** (when EBackup starts). In this version the program
   backs up by hand and at start; the times come with EBackup's
@@ -188,6 +211,11 @@ compared file gives its menu.
   bigger disk.
 - **"The Gateway refused the backup"**: its words follow; a file name
   the Gateway can't keep, for instance.
+- **"D:\BACKUP\ can't be reached: is the disk in?"**: a set backed up
+  to a drive, and the drive or its folder isn't there (a card out, a
+  partition not mounted).
+- **"The disk D: is full."**: the backup to a drive stopped; what was
+  sent is kept.
 - **"Not enough memory for this set's list of files."**: the set has
   more files than fit; split it into two sets.
 - **"The Atari's disk refused to write"**: the disk is full or locked,

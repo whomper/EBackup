@@ -28,6 +28,8 @@ typedef struct {
 	short when;		/* W_* */
 	short at_h, at_m;	/* W_DAILY's time */
 	short every;		/* W_EVERY's hours (1-99) */
+	char dest[FOLDERLEN];	/* where it is backed up: "" the Gateway, else a folder on a drive ("D:\\BACKUP",
+				   decided 9 Dec 2026: src/localgate.h) */
 } BSET;
 
 typedef struct {
@@ -62,5 +64,9 @@ void set_delete(BSET *s);
 /* "daily 18:00", "every 4", "start", "hand" <-> a set's when */
 void when_parse(BSET *s, const char *v);
 void when_text(const BSET *s, char *out, int size);
+
+/* the base its backups are asked of (xfer.h's, restore.h's): "file:D:\\BACKUP" with port 0 for a set on a
+   drive, else the Gateway's address and port */
+const char *set_base(const BSET *s, unsigned short *port);
 
 #endif
