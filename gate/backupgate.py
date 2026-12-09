@@ -558,6 +558,10 @@ def query(path):
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "backupgate/" + VERSION
+    # each answer goes out at once (TCP_NODELAY) and whole (answer(): one write): with Nagle on, a short answer
+    # waited for the Atari's delayed ACK, once a 32 KB piece; a client that delays its ACKs, as STinG may, went
+    # from 365 to over 700 KB/s on this computer's loopback (9 Dec 2026)
+    disable_nagle_algorithm = True
 
     def log_message(self, fmt, *args):
         # http.server's own errors: their text can hold the request line,
@@ -583,9 +587,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(k, v)
         if self.close_connection:
             self.send_header("Connection", "close")
-        self.end_headers()
+        # the headers and the body in one write, not two (end_headers' flush, then the body's)
+        self._headers_buffer.append(b"\r\n")
         if self.command != "HEAD":
-            self.wfile.write(body)
+            self._headers_buffer.append(body)
+        self.flush_headers()
 
     def who(self, q):
         a = q.get("a")
