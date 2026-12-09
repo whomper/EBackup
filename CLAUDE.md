@@ -159,7 +159,16 @@ the approved design: https://claude.ai/artifact/Da2r1FbNvMtmKdzpNeAvpj, every re
     to|back up to.][ OK ]"; the picker "Back up to", its empty list "No folder backed up to yet"; the info line
     " 3 sets · backed up to drives" when no Gateway is set; a set on a drive's second line "C:\DOCS, by hand, to
     D:\BACKUP" (Gateway sets unchanged).
-  - 0.3, the accessory, the schedule (daily at, every N hours) and the parallel run under MiNT/MagiC.
+  - 0.3, the accessory, the schedule (daily at, every N hours) and the parallel run under MiNT/MagiC. Its words
+    (decided 9 Dec 2026): the accessory's window "E-Backup" with "Last: Docs, today 13:37" over "  12 files,
+    16 KB, all safe" (or "Last: Docs, not done:" over the reason; "Last: none since the Atari started"), "Next:
+    Docs, today 14:37" ("tomorrow 09:00", "12.12.26 18:00"; "Next: none: every set is by hand"), while one runs
+    "Now: Docs... 42%" and a bar, the buttons Back up now, Stop, Open EBackup, OK; no About in the accessory; its
+    Back up now backs up the set due next, one set at a time. Its alerts "[1][E-Backup has no sets yet:|make one
+    in EBackup.][ OK ]", "[1][EBACKUP.PRG isn't where it|was. Start it once from|where it is now.][ OK ]",
+    "[1][Couldn't start EBackup.][ OK ]"; a timed backup that failed: the notification "The backup of Docs|wasn't
+    done: <reason>." (else that alert at the next opening). The program's status line in the parallel run:
+    "Backing up Docs in E-Backup · 42%", "E-Backup stopped answering; Docs stays due".
 
   Phase 1 is shaped to fit it:
   - the backup engine (`src/`) is a core in steps (`bgwork`), with no file open across an event call and its
