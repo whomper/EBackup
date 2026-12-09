@@ -19,6 +19,8 @@ program says each job's end on the console ("EBACKUP job ...").
 A screenshot after each step in WORK/shots. Hatari's emulated C: keeps no archive bit (tests/hatari/archbit.py):
 the date and size find the changes here.
 
+With EB_LOG=1 Write a log is on: EBACKUP.LOG in C:\\EBACKUP has each exchange's times and the totals.
+
 With EB_LOCAL=1 the set backs up to a folder on the Atari's own drive instead, C:\\BACKUP (TO= in the INF,
 decided 9 Dec 2026), with no network at all: the same steps, the store looked at in the folder (LATEST, VERSIONS).
 
@@ -109,9 +111,9 @@ def main():
         if not local:
             r.extra += r.m.network()
         r.put(os.path.join(ROOT, "binary", "ebackup.prg"), "EBACKUP")
-        r.write("EBACKUP.INF", "[OPTIONS]\nATARI=Rig\nGATE=127.0.0.1\nGATEPORT=%d\nNATFEATS=1\n"
+        r.write("EBACKUP.INF", "[OPTIONS]\nATARI=Rig\nGATE=127.0.0.1\nGATEPORT=%d\nNATFEATS=1\n%s"
                                "[SET]\nNAME=Documents\nFOLDER=C:\\DOCS\nLEAVEOUT=*.BAK\nWHEN=hand\n%s" %
-                (port, "TO=C:\\BACKUP\n" if local else ""))
+                (port, "LOG=1\n" if os.environ.get("EB_LOG") == "1" else "", "TO=C:\\BACKUP\n" if local else ""))
         if local:
             os.makedirs(os.path.join(r.hd, "BACKUP"))
         docs = os.path.join(r.hd, "DOCS")
