@@ -88,11 +88,50 @@ static int fail(BACKUP *b, int error, const char *why)
 }
 
 /* one request: its HTTP status, the answer in ans; -1 when none came (b->error set) */
+/* an exchange's sending, as conn_write's pieces go out: the time the last of them went (conn_tick) */
+static long ex_out;
+static unsigned long ex_sent_at;
+static void (*ex_was)(void);
+
+static void ex_tick(void)
+{
+	if (conn_bytes_out != ex_out) {
+		ex_out = conn_bytes_out;
+		ex_sent_at = pf_ms();
+	}
+	if (ex_was)
+		ex_was();
+}
+
+/* an exchange with the Gateway in the log: "put 32768: 130 ms since the last, sent in 210, answered in 410" */
+static void ex_log(BACKUP *b, const char *url, long n, unsigned long t0, unsigned long end)
+{
+	unsigned long gap = b->ex_end ? t0 - b->ex_end : 0, send = ex_sent_at ? ex_sent_at - t0 : 0,
+		      answer = end - (ex_sent_at ? ex_sent_at : t0);
+	const char *v = strstr(url, "/v1/");
+	char t[120];
+	int k = 0;
+	b->ex_n++;
+	b->ex_gap += gap;
+	b->ex_send += send;
+	b->ex_answer += answer;
+	b->ex_end = end;
+	if (!conn_logfile[0])
+		return;
+	v = v ? v + 4 : url;
+	while (v[k] && v[k] != '?' && k < 12)
+		k++;
+	snprintf(t, sizeof(t), "%.*s %ld: %lu ms since the last, sent in %lu, answered in %lu", k, v, n, gap, send, answer);
+	conn_log("EBACKUP", " -- ", t, (long)strlen(t));
+}
+
 static int ask(BACKUP *b, const char *url, const char *post, long post_len, SBUF *ans)
 {
 	HTTPREQ q;
 	HTTPRESP rs;
 	char err[160];
+	unsigned long t0 = pf_ms();
+	int ok, timed = !strncmp(url, "http:", 5);
 	memset(&q, 0, sizeof(q));
 	q.url = url;
 	q.flags = HTTP_ANY;
@@ -101,7 +140,18 @@ static int ask(BACKUP *b, const char *url, const char *post, long post_len, SBUF
 	q.ctype = post_len ? "application/octet-stream" : "text/plain";
 	q.timeout_ms = 30000;
 	sb_reset(ans);
-	if (!gate_request(&q, ans, ANSWER_MAX, &rs, err, sizeof(err))) {
+	if (timed) {
+		ex_out = conn_bytes_out;
+		ex_sent_at = 0;
+		ex_was = conn_tick;
+		conn_tick = ex_tick;
+	}
+	ok = gate_request(&q, ans, ANSWER_MAX, &rs, err, sizeof(err));
+	if (timed) {
+		conn_tick = ex_was;
+		ex_log(b, url, post_len, t0, pf_ms());
+	}
+	if (!ok) {
 		fail(b, conn_stop ? XE_STOPPED : XE_GATE, err);
 		return -1;
 	}

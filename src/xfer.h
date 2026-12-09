@@ -86,6 +86,10 @@ typedef struct {
 	/* why it failed */
 	int error;			/* XE_* */
 	int status;			/* the Gateway's HTTP status, where it answered */
+	/* each exchange with the Gateway, timed for the log (Write a log): ms in all spent sending, waiting for the
+	   answer, and between one exchange and the next (reading, the CRC, GEM's turns), and how many */
+	unsigned long ex_send, ex_answer, ex_gap, ex_end;
+	long ex_n;
 	char why[160];			/* its words, or http.c's */
 } BACKUP;
 

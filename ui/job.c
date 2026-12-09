@@ -573,8 +573,17 @@ static void finished(int r)
 		t[0] = 0;
 	}
 	main_status(t, -1);
-	if (what != C_COMPARE)
+	if (what != C_COMPARE) {
 		log_end(t, job.bytes_sent, send_at ? pf_ms() - send_at : pf_ms() - started);
+		if (job.ex_n) {
+			/* where the time went, the Gateway's exchanges (xfer.c's ex_log, one line each above) */
+			char n[160];
+			snprintf(n, sizeof(n), "%ld exchanges: sending %lu.%lu s, the answers %lu.%lu s, between them %lu.%lu s",
+				 job.ex_n, job.ex_send / 1000, job.ex_send / 100 % 10, job.ex_answer / 1000,
+				 job.ex_answer / 100 % 10, job.ex_gap / 1000, job.ex_gap / 100 % 10);
+			conn_log("EBACKUP", " -- ", n, (long)strlen(n));
+		}
+	}
 	{
 		/* for the rigs (NATFEATS=1 alone, guidelines 6.5): how it ended */
 		char n[320];
