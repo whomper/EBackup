@@ -156,7 +156,7 @@ static long piece_size(void)
 
 /* ---------------- the accessory's backups (ebtwin.h) ---------------- */
 
-static short counts_due, gateway_due, show_due;
+static short counts_due, gateway_due, show_due, save_due;
 
 static short acc_ap = -1;		/* its ap_id */
 static short acc_stop_sent;
@@ -412,6 +412,48 @@ static short part_of(unsigned long done, unsigned long all)
 	return (short)(done >= PB_FULL ? PB_FULL - 1 : done);
 }
 
+/* "42 KB/s", the speed so far (EFTP's, ui/queue.c); "" before there is one */
+static void speed_str(unsigned long bytes, unsigned long ms, char *out, int size)
+{
+	unsigned long bps;
+	if (ms < 2000 || !bytes) {
+		out[0] = 0;
+		return;
+	}
+	/* bytes * 1000 would pass 2^32 past 4 MB: then by whole seconds */
+	bps = bytes < 4000000UL ? bytes * 1000UL / ms : bytes / (ms / 1000UL);
+	if (bps < 1024)
+		snprintf(out, size, "%lu B/s", bps);
+	else if (bps < 1024UL * 1024)
+		snprintf(out, size, "%lu KB/s", bps / 1024);
+	else
+		snprintf(out, size, "%lu.%lu MB/s", bps / (1024UL * 1024), (bps % (1024UL * 1024)) * 10 / (1024UL * 1024));
+}
+
+/* the status line as head and tail: the tail ("  ·  62%  ·  1 min left  ·  42 KB/s") always whole, the head
+   (" Backing up Documents: BUDGET.XLS") cut to what the line has room for */
+static void head_tail(char *t, int size, const char *head, const char *tail)
+{
+	int cols = main_status_cols(), tl = (int)strlen(tail), room = cols - tl;
+	if (room < 12)
+		room = 12;
+	if (room > size - tl - 1)
+		room = size - tl - 1;
+	snprintf(t, size, "%.*s%s", room, head, tail);
+}
+
+/* a job's end in the log (Options > Write a log): its words, how long it took, and its speed */
+static void log_end(const char *words, unsigned long bytes, unsigned long ms)
+{
+	char n[200], sp[16];
+	if (!words[0])
+		return;
+	speed_str(bytes, ms, sp, sizeof(sp));
+	snprintf(n, sizeof(n), "%s in %lu:%02lu%s%s%s", words + (words[0] == ' '), ms / 60000UL, ms / 1000UL % 60,
+		 sp[0] ? " (" : "", sp, sp[0] ? ")" : "");
+	conn_log("EBACKUP", " -- ", n, (long)strlen(n));
+}
+
 static void progress(void)
 {
 	char t[120];
@@ -429,6 +471,7 @@ static void progress(void)
 			send_at = pf_ms();	/* the time left counts from the sending, not the walk before it */
 		ms = pf_ms() - send_at;
 		pc = part_of(done, all);
+		char head[100], tail[64], sp[16];
 		if (done > 0 && done < all && ms > 5000) {
 			/* the rate so far, then the rest at it: divided first, so nothing passes 2^32 (the seconds
 			   gone times the bytes left did, and the time came out below 0, 9 Dec 2026) */
@@ -441,8 +484,12 @@ static void progress(void)
 			else
 				snprintf(left, sizeof(left), "  \xF9  %ld s left", secs);
 		}
-		snprintf(t, sizeof(t), " Backing up %s: %s  \xF9  %d%%%s", job_set->name,
-			 base_name(job.scan.f[job.fi < job.scan.nf ? job.fi : 0].path), (pc * 100) >> 10, left);
+		/* the speed next to the time (as EFTP's, decided 9 Dec 2026) */
+		speed_str(done, ms, sp, sizeof(sp));
+		snprintf(head, sizeof(head), " Backing up %s: %s", job_set->name,
+			 base_name(job.scan.f[job.fi < job.scan.nf ? job.fi : 0].path));
+		snprintf(tail, sizeof(tail), "  \xF9  %d%%%s%s%s", (pc * 100) >> 10, left, sp[0] ? "  \xF9  " : "", sp);
+		head_tail(t, sizeof(t), head, tail);
 	} else {
 		snprintf(t, sizeof(t), " Backing up %s", job_set->name);
 	}
@@ -526,6 +573,8 @@ static void finished(int r)
 		t[0] = 0;
 	}
 	main_status(t, -1);
+	if (what != C_COMPARE)
+		log_end(t, job.bytes_sent, send_at ? pf_ms() - send_at : pf_ms() - started);
 	{
 		/* for the rigs (NATFEATS=1 alone, guidelines 6.5): how it ended */
 		char n[320];
@@ -547,7 +596,7 @@ static void finished(int r)
 			/* the schedule counts from it (the accessory's too: EBACKUP.INF's LAST=) */
 			job_set->last = sched_minutes(&now);
 			tried_set(job_set, 0);
-			store_save();
+			save_due = 1;	/* in turns of its own (an 8 MHz ST's last turn was 150 ms with it, 9 Dec 2026) */
 		} else if (job.error != XE_STOPPED)
 			tried_set(job_set, sched_minutes(&now));
 	}
@@ -581,8 +630,14 @@ static void r_progress(void)
 	last_pc = (short)((pc * 100) >> 10);
 	if (!status_due())
 		return;
-	snprintf(t, sizeof(t), " Restoring %s: %s  \xF9  %d%%", job_set->name,
-		 rjob.i < rjob.n ? base_name(rjob.it[rjob.i].dest) : "", (pc * 100) >> 10);
+	{
+		char head[100], tail[40], sp[16];
+		speed_str((unsigned long)done, pf_ms() - started, sp, sizeof(sp));
+		snprintf(head, sizeof(head), " Restoring %s: %s", job_set->name,
+			 rjob.i < rjob.n ? base_name(rjob.it[rjob.i].dest) : "");
+		snprintf(tail, sizeof(tail), "  \xF9  %d%%%s%s", (pc * 100) >> 10, sp[0] ? "  \xF9  " : "", sp);
+		head_tail(t, sizeof(t), head, tail);
+	}
 	main_status(t, pc);
 }
 
@@ -603,6 +658,7 @@ static void r_finished(int r)
 		t[0] = 0;
 	}
 	main_status(t, -1);
+	log_end(t, (unsigned long)rjob.bytes_done, pf_ms() - started);
 	{
 		char n[260];
 		snprintf(n, sizeof(n), "EBACKUP job restore r=%d error=%d done=%ld skipped=%ld|%s\n", r, rjob.error,
@@ -698,6 +754,10 @@ void job_at_start(void)
 /* the next set due at the start, once the job before has ended (main.c's loop asks) */
 int job_start_due(void)
 {
+	if (save_due && !running) {
+		save_due = store_save_step();
+		return 2;
+	}
 	if (show_due && !running) {
 		show_due = 0;
 		if (have_job && job.compare)

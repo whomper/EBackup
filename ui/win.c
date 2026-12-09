@@ -887,6 +887,12 @@ void main_info_line(const char *s)
 }
 
 /* the status line under the panes, and its bar (0..PB_FULL; -1: none) */
+/* how many characters the status line shows (as draw_status cuts it) */
+short main_status_cols(void)
+{
+	return cw > 0 ? (short)(r_status.w / cw - 1) : 80;
+}
+
 void main_status(const char *s, short pc)
 {
 	if (!strcmp(s, status_text) && pc == status_pc)

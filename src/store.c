@@ -383,12 +383,54 @@ static void settings_sum(unsigned long *sum, long *len)
 	*len = sum_n;
 }
 
+/* store_save_step's file, between its two turns (-1: none open) */
+static int step_h = -1;
+static unsigned long step_sum;
+static long step_len;
+
+int store_save_step(void)
+{
+	SBUF b;
+	long w, len;
+	if (step_h >= 0) {
+		/* the second turn: closed, and renamed over EBACKUP.INF */
+		int r = pf_wclose(step_h, inf_path, 1);
+		step_h = -1;
+		if (r == 0) {
+			saved_sum = step_sum;
+			saved_len = step_len;
+		}
+		return 0;
+	}
+	settings_sum(&step_sum, &step_len);
+	if (step_len == saved_len && step_sum == saved_sum)
+		return 0;
+	sb_init(&b);
+	build(&b);
+	if (!b.s || (step_h = pf_wopen(inf_path)) < 0) {
+		sb_free(&b);
+		step_h = -1;
+		return 0;
+	}
+	len = b.len;
+	w = pf_wwrite(step_h, b.s, len);
+	sb_free(&b);
+	if (w != len) {
+		pf_wclose(step_h, inf_path, 0);
+		step_h = -1;
+		return 0;
+	}
+	return 1;
+}
+
 int store_save(void)
 {
 	SBUF b;
 	unsigned long sum;
 	long len;
 	int r;
+	if (step_h >= 0)
+		store_save_step();	/* a save in turns: finished first */
 	settings_sum(&sum, &len);
 	if (len == saved_len && sum == saved_sum)
 		return 0;

@@ -61,6 +61,9 @@ void store_init(const char *path, const char *machine);
 /* EBACKUP.INF written, only when something is not as read or last written:
    1 written, 0 nothing to write, < 0 it couldn't be */
 int  store_save(void);
+/* EBACKUP.INF saved in two turns (a program's, never an accessory's: the file stays open between them): 1 when
+   another is to come, 0 done (or nothing to save) */
+int  store_save_step(void);
 BSET *set_new(void);		/* added at the end (0: MAXSET reached, or memory) */
 void set_delete(BSET *s);
 

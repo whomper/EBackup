@@ -54,6 +54,7 @@ void main_open(void);
 void main_close(void);
 void main_info_line(const char *s);		/* the AES's info line: the Gateway's state */
 void main_status(const char *s, short pc);	/* the status line and its bar (0..PB_FULL, -1 none) */
+short main_status_cols(void);		/* the characters the status line shows */
 void win_title(WIN *w, const char *title);
 void win_info(WIN *w, const char *info);
 void win_redraw(WIN *w, GRECT *area);
