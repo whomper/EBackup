@@ -35,6 +35,7 @@ static void check(int ok, const char *what)
 static unsigned long now;
 static char sent[8][20000];	/* what the client wrote to each connection */
 static long sentlen[8];
+static long writes[8], first_write[8];	/* net_write calls on each connection, and the first's length */
 static char host_of[8][80];
 static const char *answers[8];
 static long answer_len[8];
@@ -73,6 +74,7 @@ int net_open(const char *host, unsigned short port, char *err, int errlen)
 	snprintf(host_of[nconn], sizeof(host_of[nconn]), "%s:%u", host, port);
 	sentlen[nconn] = 0;
 	sent[nconn][0] = 0;
+	writes[nconn] = first_write[nconn] = 0;
 	fed[nconn] = 0;
 	seg[nconn] = 0;
 	return 100 + nconn++;
@@ -80,6 +82,8 @@ int net_open(const char *host, unsigned short port, char *err, int errlen)
 long net_write(int h, const void *buf, long n)
 {
 	int i = h - 100;
+	if (!writes[i]++)
+		first_write[i] = n;
 	if (sentlen[i] + n < (long)sizeof(sent[i])) {
 		memcpy(sent[i] + sentlen[i], buf, (size_t)n);
 		sentlen[i] += n;
@@ -296,6 +300,34 @@ static void t_eplay(void)
 		check(strstr(sent[0], "Content-Type: application/octet-stream\r\nContent-Length: 3000\r\n") && hd &&
 		      sentlen[0] == (hd + 4 - sent[0]) + (long)sizeof(bin) && !memcmp(hd + 4, bin, sizeof(bin)),
 		      "a POST of bytes: its length, and every byte after the head");
+
+		check(writes[0] == 1, "a POST of bytes, head and body under 4 KB: one write");
+	}
+
+	/* a piece of 16 KB: the head and the body's first bytes in one 4 KB write (not the head alone, which
+	   waited for a delayed ACK under Nagle on every piece), the rest in 4 KB writes */
+	{
+		static char big[16384];
+		const char *hd;
+		HTTPREQ qb;
+		int i;
+		for (i = 0; i < (int)sizeof(big); i++)
+			big[i] = (char)(i * 13 + 1);
+		reset();
+		script(0, "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nat 16384\n", -1);
+		memset(&qb, 0, sizeof(qb));
+		qb.url = "http://192.168.1.x:8980/v1/put?a=Falcon&p=C%3A%5CBIG";
+		qb.post = big;
+		qb.post_len = sizeof(big);
+		qb.ctype = "application/octet-stream";
+		sb_reset(&b);
+		check(http_request(&qb, &b, 1000, &rs, err, sizeof(err)) && rs.status == 200, "a 16 KB piece answered");
+		hd = strstr(sent[0], "\r\n\r\n");
+		check(hd && first_write[0] == CONN_PIECE && first_write[0] > hd + 4 - sent[0],
+		      "a 16 KB piece: its head and its first bytes in one 4 KB write");
+		check(hd && sentlen[0] == (hd + 4 - sent[0]) + (long)sizeof(big) && !memcmp(hd + 4, big, sizeof(big)),
+		      "a 16 KB piece: every byte, in order");
+		check(writes[0] == 5, "a 16 KB piece: 5 writes (16 KB and the head in 4 KB pieces)");
 	}
 
 	/* a POST redirected: 302 a GET, without the key on another host */
