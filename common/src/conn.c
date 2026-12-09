@@ -282,6 +282,7 @@ long conn_log_hold_bytes = 16384;
    (EFTP measured 34 KB/s); an app sending bulk raises it before it
    connects */
 long net_sendbuf = 4096;
+long net_sendbuf_got;
 
 void conn_log_hold(int on)
 {

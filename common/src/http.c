@@ -145,7 +145,13 @@ static struct {
 	unsigned short port;
 	int tls;
 	unsigned long used;
+	long sendbuf;		/* the output buffer asked for at its opening (net_sendbuf) */
 } http_kept[KEEP];
+
+/* an upload's output buffer: STinG's 4 KB put out two full segments and a short one, and a receiver that holds
+   its ACK of an odd one held each 4 KB back (EBackup's 32 KB pieces to the Gateway: 420 ms each from a Falcon on a
+   NetUSBee, 78 KB/s, 9 Dec 2026; EFTP's FTP uploads, ftp.c, 19 Oct 2026) */
+#define HTTP_UPLOAD_BUF 16384L
 
 static void drop(int i)
 {
@@ -162,9 +168,12 @@ void http_close_all(void)
 }
 
 /* a connection to p's server: one kept open, if the server hasn't
-   closed it meanwhile, else a new one. *reused says which */
-static int take(const URLP *p, int *reused, char *err, int errlen)
+   closed it meanwhile, else a new one. *reused says which. sendbuf: the
+   output buffer the request wants (HTTP_UPLOAD_BUF for an upload, 0 the
+   stack's own): a kept connection opened with less is opened again */
+static int take(const URLP *p, int *reused, long sendbuf, char *err, int errlen)
 {
+	long was;
 	int i, k = 0;
 	/* through the Gateway: every connection is to it, plain (its update
 	   service makes the HTTPS one); else to the server itself */
@@ -174,8 +183,10 @@ static int take(const URLP *p, int *reused, char *err, int errlen)
 	*reused = 0;
 	for (i = 0; i < KEEP; i++)
 		if (http_kept[i].c && http_kept[i].port == port && http_kept[i].tls == tls && !strcmp(http_kept[i].host, host)) {
-			/* anything waiting on a quiet line is its end */
-			if (conn_pending(http_kept[i].c)) {
+			/* anything waiting on a quiet line is its end; one opened
+			   with a smaller output buffer than an upload wants, opened
+			   again with it (once: it is kept with that one) */
+			if (conn_pending(http_kept[i].c) || sendbuf > http_kept[i].sendbuf) {
 				drop(i);
 				k = i;
 				break;
@@ -195,7 +206,22 @@ static int take(const URLP *p, int *reused, char *err, int errlen)
 		}
 	if (http_kept[k].c)
 		drop(k);
+	was = net_sendbuf;
+	if (sendbuf > was)
+		net_sendbuf = sendbuf;
+	net_sendbuf_got = 0;
 	http_kept[k].c = conn_open("HTTP", host, port, 0, tls ? SEC_TLS : SEC_PLAIN, err, errlen);
+	net_sendbuf = was;
+	http_kept[k].sendbuf = sendbuf > was ? sendbuf : was;
+	if (http_kept[k].c && sendbuf > was) {
+		/* what STinG gave: less when its pool (ALLOCMEM) hadn't the room */
+		char m[80];
+		if (net_sendbuf_got && net_sendbuf_got < sendbuf)
+			snprintf(m, sizeof(m), "send buffer: %ld asked, %ld got (STinG's ALLOCMEM)", sendbuf, net_sendbuf_got);
+		else
+			snprintf(m, sizeof(m), "send buffer: %ld", net_sendbuf_got ? net_sendbuf_got : sendbuf);
+		conn_log("HTTP", " -- ", m, (long)strlen(m));
+	}
 	if (!http_kept[k].c) {
 		if (http_gate[0])	/* (7.3's words) */
 			snprintf(err, errlen, "The Gateway doesn't answer: is it on? (%s:%u)", host, port);
@@ -693,7 +719,7 @@ static int get(GETW *w, const HTTPREQ *q, SBUF *body, long max, HTTPRESP *rs, ch
 		   address, and its chain is checked in full, not from
 		   SIGS.DAT). Not when stopped, nor for a certificate refused */
 		for (tries = 0; tries < 2; tries++) {
-			k = take(p, &reused, err, errlen);
+			k = take(p, &reused, post && q->post_len > CONN_PIECE ? HTTP_UPLOAD_BUF : 0, err, errlen);
 			if (k < 0) {
 				if (tries || conn_stop || strstr(err, "certificate"))
 					return 0;
