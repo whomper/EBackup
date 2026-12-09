@@ -143,12 +143,19 @@ the approved design: https://claude.ai/artifact/Da2r1FbNvMtmKdzpNeAvpj, every re
   - Status line: "Backed up Documents: 14 files, 2.3 MB" (with "; 1 left out (it kept changing)"), "Compared
     Documents: 2 new, 1 changed, 1 deleted", "Restored 3 files to C:\DOCS", "Backup of Documents stopped; what was
     sent is kept".
-  - Gateway only: backing up to a local drive was weighed and left out of phase 1 (no hard links on FAT, slow file
-    creation on the stock machines); a phase of its own later, if wanted.
+  - Gateway only in phase 1: backing up to a local drive was left out of it (no hard links on FAT, slow file
+    creation on the stock machines) and comes in phase 2 (decided 9 Dec 2026).
 - **Phases.** Phase 1 (approved 8 Dec 2026): the program and backupgate: backup sets, Back up now, Compare,
   Restore with versions, Settings (Backup, Gateway, General), the family's About box, help, keys, menus and
-  progress bar. Phase 2 (the accessory, the schedule, the parallel run under MiNT/MagiC) starts when the owner
-  says so; phase 1 is shaped to fit it:
+  progress bar; done with 0.1. Phase 2 (started 9 Dec 2026), in two releases:
+  - 0.2, a local drive: each set backs up either to the Gateway or to a folder on a drive (a second partition, a
+    USB or CF card), chosen in the set dialog ("Back up to: the Gateway / a folder"). The folder holds the latest
+    backup as plain files; when a file changes or is deleted, its old copy is moved (Frename, the same drive) into
+    a dated version folder, so a version costs only what changed and the Versions setting holds as on the Gateway.
+    Compare and Restore work the same for both.
+  - 0.3, the accessory, the schedule (daily at, every N hours) and the parallel run under MiNT/MagiC.
+
+  Phase 1 is shaped to fit it:
   - the backup engine (`src/`) is a core in steps (`bgwork`), with no file open across an event call and its
     memory its own, so the accessory takes it as it is;
   - the engine has no GEM in it: it is built for this computer too and tested there (`make test`).
@@ -156,7 +163,7 @@ the approved design: https://claude.ai/artifact/Da2r1FbNvMtmKdzpNeAvpj, every re
   `gate/backupgate.py` with `gate/test_backupgate.py` (`make gatetest`), against `gateway/`'s aeragate.py
   (read-only, `tools/sync-gateway.sh`). AERA-Gateway's session integrates and releases it, taking it with its
   `tools/sync-backup.sh` from a named commit here (as EUpdate's updategate and EVideo's videogate); never edited
-  there. Its storage is a folder named at install (the SD card by default, a USB disk if given). It keeps each
+  there. Its storage is a folder named at install (`/var/lib/backupgate` by default, another disk if given). It keeps each
   set's file list (size, date, checksum), so Compare is one answer, and serves restores. Its log names who backed
   up, never what. An EBackup release that needs a gateway change names that Gateway release and goes after it.
 - **The archive bit** (measured 8 Dec 2026, `tests/hatari/archbit`, a real FAT floppy in A:): TOS 1.04, 1.62,
