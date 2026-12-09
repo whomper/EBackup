@@ -183,9 +183,9 @@ int dlg_set(BSET *s, int is_new)
 	db_field(&b, 13, 13, f_leave, 30, 'X');
 	/* where to (decided 9 Dec 2026): the Gateway, or a folder on a drive */
 	db_text(&b, 2, 15, "Back up to:");
-	o_gate = db_button(&b, 14, 15, 15, "the Gateway", SELECTABLE | TOUCHEXIT);
-	o_dir = db_button(&b, 14, 16, 12, "a folder", SELECTABLE | TOUCHEXIT);
-	o_dest = db_framed(&b, db_long(&b, 27, 16, f_dest, 12, FOLDERLEN - 1, 0));
+	o_gate = db_button(&b, 14, 15, 13, "the Gateway", SELECTABLE | TOUCHEXIT);
+	o_dir = db_button(&b, 14, 16, 13, "a folder", SELECTABLE | TOUCHEXIT);
+	o_dest = db_framed(&b, db_long(&b, 28, 16, f_dest, 11, FOLDERLEN - 1, 0));
 	o_pick = db_button(&b, 41, 16, 3, "...", EXIT);
 	y = 18;
 	o_hand = db_button(&b, 2, y, 10, "By hand", SELECTABLE | RBUTTON | TOUCHEXIT);

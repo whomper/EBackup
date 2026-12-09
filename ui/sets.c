@@ -23,7 +23,7 @@ BSET *sets_chosen(void)
 	return cur >= 0 && cur < nsets ? sets[cur] : 0;
 }
 
-/* the second row: "C:\DOCS, C:\LETTERS, daily 18:00" (the design's words) */
+/* the second row: "C:\DOCS, C:\LETTERS, daily 18:00" (the design's words), ", to D:\BACKUP" after it for a set on a drive */
 static void detail(const BSET *s, char *out, int size)
 {
 	short i;
@@ -44,6 +44,9 @@ static void detail(const BSET *s, char *out, int size)
 	default:
 		snprintf(out + strlen(out), size - strlen(out), "%sby hand", s->nfolder ? ", " : "");
 	}
+	/* a set on a drive: its folder (decided 9 Dec 2026); a Gateway set as it was */
+	if (s->dest[0])
+		snprintf(out + strlen(out), size - strlen(out), ", to %s", s->dest);
 }
 
 /* another set chosen in black and white on a 68000: the old set's two rows and the new one's only turned over,

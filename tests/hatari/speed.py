@@ -12,6 +12,8 @@ A backupgate runs here, reached through FAKESTNG as in backup_test.py. The world
   C:\\LETTERS   20 small files: the set "Letters", for Back up now (each file a request over the serial line)
   C:\\BIG       one file, 60 KB on an ST (its serial line carries some 2 KB/s), 400 KB elsewhere: the set "Big",
                backed up as a job, and the transfer's rate from its job line (bytes=, ms=)
+  the set "Drive": C:\\MANY backed up to a folder on the drive, C:\\BACKUP (decided 9 Dec 2026): its 300 files
+               written there, then 30 of them changed and backed up again (each old copy moved into a version)
 
     speed.py WORK [MACHINE]          (ST:mono by default; Falcon-4:16 the other stock machine)
 
@@ -81,7 +83,9 @@ def main():
         r.write("EBACKUP.INF", "[OPTIONS]\nATARI=Speed\nGATE=127.0.0.1\nGATEPORT=%d\nNATFEATS=1\n"
                                "[SET]\nNAME=Many\nFOLDER=C:\\MANY\nWHEN=hand\n"
                                "[SET]\nNAME=Letters\nFOLDER=C:\\LETTERS\nWHEN=hand\n"
-                               "[SET]\nNAME=Big\nFOLDER=C:\\BIG\nWHEN=hand\n" % port)
+                               "[SET]\nNAME=Big\nFOLDER=C:\\BIG\nWHEN=hand\n"
+                               "[SET]\nNAME=Drive\nFOLDER=C:\\MANY\nWHEN=hand\nTO=C:\\BACKUP\n" % port)
+        os.makedirs(os.path.join(r.hd, "BACKUP"))
         rnd = random.Random(1)
         for k in range(6):
             sub = os.path.join(r.hd, "MANY", "DIR%d" % k)
@@ -130,13 +134,28 @@ def main():
         elif int(f.get("ms", "0")):
             print("the big file: %s bytes in %s ms, %.1f KB/s" % (f["bytes"], f["ms"],
                   int(f["bytes"]) / 1024.0 / (int(f["ms"]) / 1000.0)), flush=True)
+        # to a folder on the drive: the first backup writes 300 files, the next moves 30 old copies
+        r.act("the next set (Drive)", speed.KEY, lambda: r.key("Down"))
+        r.act("Back up now to the drive: 300 files", speed.KEY, lambda: r.key("ctrl+b"), job=True, moving=True)
+        line = wait_jobs(4)
+        if not line or " r=0 " not in line or " sent=300 " not in line:
+            print("FAIL  the backup to the drive didn't end well: %s" % line)
+        for k in range(6):
+            sub = os.path.join(r.hd, "MANY", "DIR%d" % k)
+            for n in sorted(os.listdir(sub))[:5]:
+                with open(os.path.join(sub, n), "ab") as fh:
+                    fh.write(b"changed")
+        r.act("Back up now to the drive: 30 changed", speed.KEY, lambda: r.key("ctrl+b"), job=True, moving=True)
+        line = wait_jobs(5)
+        if not line or " r=0 " not in line or " sent=30 " not in line:
+            print("FAIL  the second backup to the drive didn't end well: %s" % line)
         r.act("the set's dialog (^I)", big, lambda: r.key("ctrl+i"))
         r.act("the set's dialog closed (Undo)", speed.WINDOW, undo)
         r.act("About", speed.ABOUT_ST if r.st else speed.DIALOG, lambda: r.menu(40, 28))
         r.act("About closed", speed.WINDOW, lambda: r.key("Return"))
         print("on %s" % what)
         rc = r.report()
-        if any(not l or " r=0 " not in l for l in [wait_jobs(1, 1), wait_jobs(2, 1), wait_jobs(3, 1)]):
+        if any(not l or " r=0 " not in l for l in [wait_jobs(k, 1) for k in range(1, 6)]):
             rc = 1
     finally:
         r.stop()

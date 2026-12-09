@@ -8,6 +8,8 @@ quits with no CRASH.LOG. The shots (WORK/MACHINE/shots) are what the hub and the
   2. EBackup > About EBackup... (the family's About box, the icon and the tagline), Return closes it
   3. ^, Settings; Esc empties the name field (as GEM's form_do), Undo cancels: the name kept
   4. ^I the Backup set dialog, Undo; ^N a new one, Undo (no set added)
+With EB_LOCAL=1 the set backs up to a folder on a drive (TO=C:\\BACKUP, decided 9 Dec 2026): the window's second line
+and the set dialog's "Back up to: a folder" are what the shots show.
 
     look_test.py WORK [MACHINE [PRG]]    (ST:mono by default; Falcon-4:256 for the colour icon;
                                           FireBee binary/firebee/ebackup.prg for the ColdFire build)
@@ -60,7 +62,9 @@ def main():
         prg = sys.argv[3] if len(sys.argv) > 3 else os.path.join(ROOT, "binary", "ebackup.prg")
         r.put(prg, "EBACKUP")
         r.write("EBACKUP.INF", "[OPTIONS]\nATARI=Rig\nGATE=127.0.0.1\nGATEPORT=1\n"
-                               "[SET]\nNAME=Documents\nFOLDER=C:\\DOCS\nLEAVEOUT=*.BAK *.TMP\nWHEN=daily 18:00\n")
+                               "[SET]\nNAME=Documents\nFOLDER=C:\\DOCS\nLEAVEOUT=*.BAK *.TMP\nWHEN=daily 18:00\n%s" %
+                ("TO=C:\\BACKUP\n" if os.environ.get("EB_LOCAL") == "1" else ""))
+        os.makedirs(os.path.join(r.hd, "BACKUP"), exist_ok=True)
         os.makedirs(os.path.join(r.hd, "DOCS"), exist_ok=True)
         r.start("C:\\EBACKUP\\EBACKUP.PRG", ready="", boot=120)
         time.sleep(25)

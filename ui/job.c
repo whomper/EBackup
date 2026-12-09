@@ -55,7 +55,15 @@ static void info_line(void)
 {
 	char t[160], sz[24];
 	if (!opt.gate[0]) {
-		main_info_line(" Gateway: not set");		/* decided 8 Dec 2026 */
+		short i, local = 0;
+		for (i = 0; i < nsets; i++)
+			local |= sets[i]->dest[0] != 0;
+		if (local) {
+			/* sets on drives alone (decided 9 Dec 2026) */
+			snprintf(t, sizeof(t), " %d set%s  \xF9  backed up to drives", nsets, nsets == 1 ? "" : "s");
+			main_info_line(t);
+		} else
+			main_info_line(" Gateway: not set");		/* decided 8 Dec 2026 */
 		return;
 	}
 	if (gate_ok == 0) {

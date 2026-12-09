@@ -152,7 +152,13 @@ the approved design: https://claude.ai/artifact/Da2r1FbNvMtmKdzpNeAvpj, every re
     USB or CF card), chosen in the set dialog ("Back up to: the Gateway / a folder"). The folder holds the latest
     backup as plain files; when a file changes or is deleted, its old copy is moved (Frename, the same drive) into
     a dated version folder, so a version costs only what changed and the Versions setting holds as on the Gateway.
-    Compare and Restore work the same for both.
+    Compare and Restore work the same for both. Its words (decided 9 Dec 2026): "[3][D:\BACKUP\ can't be
+    reached:|is the disk in?][ OK ]"; "[3][The disk D: is full.|The backup stopped; what|was sent is kept.][ OK ]";
+    "[3][D:\BACKUP\ refused the|backup:|<its words>][ OK ]" (and "restore"); "[2][Delete the set NAME?|Its backups
+    stay in|D:\BACKUP\.][ Delete | Cancel ]"; "[1][NAME isn't in|D:\BACKUP\ yet.][ OK ]"; "[1][Choose the folder
+    to|back up to.][ OK ]"; the picker "Back up to", its empty list "No folder backed up to yet"; the info line
+    " 3 sets · backed up to drives" when no Gateway is set; a set on a drive's second line "C:\DOCS, by hand, to
+    D:\BACKUP" (Gateway sets unchanged).
   - 0.3, the accessory, the schedule (daily at, every N hours) and the parallel run under MiNT/MagiC.
 
   Phase 1 is shaped to fit it:
