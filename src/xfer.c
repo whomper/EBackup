@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "xfer.h"
+#include "plat.h"
 #include "http.h"
 #include "localgate.h"
 #include "conn.h"
@@ -247,26 +248,54 @@ static int send_piece(BACKUP *b, SBUF *ans)
 	return 1;
 }
 
+static void put_num(SBUF *s, unsigned long n)
+{
+	char t[12];
+	int i = 12;
+	do {
+		unsigned long q = n / 10;
+		t[--i] = (char)('0' + (n - q * 10));
+		n = q;
+	} while (n && i);
+	sb_add(s, t + i, 12 - i);
+}
+
 static int send_list(BACKUP *b, SBUF *ans)
 {
 	char q[QUERY];
 	int st, first;
 	if (!b->have) {
-		/* a step to make the part, the next to send it: the two in one took an 8 MHz ST 160 ms (8 Dec 2026) */
-		SBUF l;
-		sb_init(&l);
-		b->list_first = b->li == 0;
-		while (b->li < b->scan.nf && l.len < LIST_PIECE - 600) {
+		/* the part made a slice a step (40 ms at most), then sent the step after it fills or the list ends:
+		   300 lines in one step took an 8 MHz ST 1.5 s with sb_printf (9 Dec 2026), so the numbers by hand */
+		unsigned long t0 = pf_ms();
+		if (!b->lmaking) {
+			sb_init(&b->lpart);
+			b->list_first = b->li == 0;
+			b->lmaking = 1;
+		}
+		while (b->li < b->scan.nf && b->lpart.len < LIST_PIECE - 600) {
 			SFILE *f = &b->scan.f[b->li++];
 			if (b->skip[b->li - 1])
 				continue;
-			sb_printf(&l, "%ld\t%u\t%u\t%u\t", f->size, f->date, f->time, f->attr);
-			sb_adds(&l, f->path);
-			sb_addc(&l, '\n');
+			put_num(&b->lpart, (unsigned long)f->size);
+			sb_addc(&b->lpart, '\t');
+			put_num(&b->lpart, f->date);
+			sb_addc(&b->lpart, '\t');
+			put_num(&b->lpart, f->time);
+			sb_addc(&b->lpart, '\t');
+			put_num(&b->lpart, f->attr);
+			sb_addc(&b->lpart, '\t');
+			sb_adds(&b->lpart, f->path);
+			sb_addc(&b->lpart, '\n');
+			if (pf_ms() - t0 >= 40)
+				break;
 		}
-		b->list_len = l.len;
-		b->list = l.len ? sb_steal(&l) : 0;
-		sb_free(&l);
+		if (b->li < b->scan.nf && b->lpart.len < LIST_PIECE - 600)
+			return 1;		/* more lines at the next step */
+		b->list_len = b->lpart.len;
+		b->list = b->lpart.len ? sb_steal(&b->lpart) : 0;
+		sb_free(&b->lpart);
+		b->lmaking = 0;
 		b->have = 1;
 		return 1;
 	}
@@ -408,6 +437,9 @@ void bk_free(BACKUP *b)
 	free(b->skip);
 	free(b->buf);
 	free(b->list);
+	if (b->lmaking)
+		sb_free(&b->lpart);
+	b->lmaking = 0;
 	b->skip = 0;
 	b->buf = 0;
 	b->list = 0;

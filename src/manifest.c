@@ -11,6 +11,8 @@
 #include "manifest.h"
 #include "util.h"
 
+void (*man_turn)(void);
+
 static long num_at(char **p, int hex)
 {
 	long n = 0;
@@ -101,6 +103,8 @@ int man_parse(MANIFEST *m, char *text, long len)
 			i = (i + 1) & m->mask;
 		m->slot[i] = ++m->n;
 		p = nl + 1;
+		if (man_turn && !(m->n & 63))
+			man_turn();
 	}
 	return 1;
 bad:

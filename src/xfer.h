@@ -28,6 +28,7 @@
 
 #include "manifest.h"
 #include "scan.h"
+#include "util.h"
 
 /* where it is */
 #define XS_MANIFEST 0
@@ -72,6 +73,8 @@ typedef struct {
 	char *list;			/* the list's part made (send_list), its length */
 	long list_len;
 	short list_first;		/* that part is the list's first */
+	SBUF lpart;			/* the part being made, a slice of lines a step (send_list) */
+	short lmaking;			/* lpart holds lines not yet sent */
 	unsigned char *skip;		/* per file: 1 left out (it kept changing) */
 	long li;			/* the list: the next file to put in it */
 	short rounds;			/* commits asked */

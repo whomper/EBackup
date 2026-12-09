@@ -178,7 +178,11 @@ void job_start(short cmd)
 	{
 		unsigned short port;
 		const char *base = set_base(s, &port);
-		if (bk_begin(&job, base, port, opt.atari, s->name, &walk, opt.keep, opt.clearbit, piece_size())) {
+		/* to a drive a piece is what a step reads (no line to fill): 4 KB on a 68000, 16 KB on a 68020 or
+		   better; its write a step of its own */
+		long rstep = get_cookie(0x5F435055L) >= 20 ? 16384L : 4096L;
+		if (bk_begin(&job, base, port, opt.atari, s->name, &walk, opt.keep, opt.clearbit,
+			     port ? piece_size() : rstep)) {
 			alert(1, "[3][Not enough memory for|this set's list of files.][ OK ]");
 			bk_free(&job);
 			return;

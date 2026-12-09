@@ -31,6 +31,8 @@ typedef struct {
 /* text (len bytes, malloc'ed) taken over and parsed: 1, or 0 when it isn't
    a manifest or memory ran out (m empty, text freed) */
 int man_parse(MANIFEST *m, char *text, long len);
+/* called every 64 lines man_parse reads, when set (localgate.c: the machine's turns in a long list) */
+extern void (*man_turn)(void);
 MENT *man_find(const MANIFEST *m, const char *path);
 void man_free(MANIFEST *m);
 

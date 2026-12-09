@@ -56,6 +56,63 @@ static int hexv(int c)
 	return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
 }
 
+/* numbers read and written by hand: the C library's took an 8 MHz ST some 5 ms a line of a list (9 Dec 2026) */
+static long fnum(const char *s)
+{
+	long n = 0;
+	int neg = *s == '-';
+	for (s += neg; *s >= '0' && *s <= '9'; s++)
+		n = (n << 3) + (n << 1) + (*s - '0');
+	return neg ? -n : n;
+}
+
+static unsigned long fhex(const char *s)
+{
+	unsigned long n = 0;
+	for (; hexv(*s) >= 0; s++)
+		n = (n << 4) + (unsigned long)hexv(*s);
+	return n;
+}
+
+static void put_dec(SBUF *b, unsigned long n)
+{
+	char t[12];
+	int i = 12;
+	do {
+		unsigned long q = n / 10;
+		t[--i] = (char)('0' + (n - q * 10));
+		n = q;
+	} while (n && i);
+	sb_add(b, t + i, 12 - i);
+}
+
+static void put_hex8(SBUF *b, unsigned long n)
+{
+	static const char hx[] = "0123456789abcdef";
+	char t[8];
+	int i;
+	for (i = 7; i >= 0; i--, n >>= 4)
+		t[i] = hx[n & 15];
+	sb_add(b, t, 8);
+}
+
+/* a list's line: size TAB date TAB time TAB attributes TAB crc TAB path NL */
+static void put_line(SBUF *b, long size, unsigned date, unsigned time, unsigned attr, unsigned long crc, const char *path)
+{
+	put_dec(b, (unsigned long)size);
+	sb_addc(b, '\t');
+	put_dec(b, date);
+	sb_addc(b, '\t');
+	put_dec(b, time);
+	sb_addc(b, '\t');
+	put_dec(b, attr);
+	sb_addc(b, '\t');
+	put_hex8(b, crc);
+	sb_addc(b, '\t');
+	sb_adds(b, path);
+	sb_addc(b, '\n');
+}
+
 int lg_is_local(const char *url)
 {
 	return url && !strncmp(url, "file:", 5);
@@ -73,7 +130,7 @@ static const char *arg(LREQ *r, const char *key)
 static long qnum(LREQ *r, const char *key, long dflt)
 {
 	const char *v = arg(r, key);
-	return v && *v ? atol(v) : dflt;
+	return v && *v ? fnum(v) : dflt;
 }
 
 /* "file:D:\BACKUP\/v1/put?a=..": the folder, the request and its keys, decoded */
@@ -682,13 +739,6 @@ static int do_sets(LREQ *r, ANS *a)
 
 /* ---- a backup ---- */
 
-/* the running CRC of the file being put, so the last piece needs no reading back */
-static struct {
-	char path[LP];
-	long at;
-	unsigned long crc;
-} cur;
-
 static int do_begin(LREQ *r, ANS *a)
 {
 	char p[LP], *t;
@@ -742,43 +792,32 @@ static int do_put(LREQ *r, const HTTPREQ *q, ANS *a)
 	w = fs_write(dest, off, blen ? q->post : "", blen);
 	if (w != blen) {
 		fs_remove(dest);
-		cur.path[0] = 0;
 		return say(a, w >= 0 ? 507 : 500, w >= 0 ? "the disk is full\n" : "the disk refused a write\n");
 	}
-	/* its CRC so far: carried on from the last piece, or read again (a backup gone on after a stop) */
-	if (off == 0 || strcmp(cur.path, dest) || cur.at != off) {
-		cur.crc = 0;
-		if (off) {
-			char buf[4096];
-			long at = 0, k;
-			while (at < off && (k = fs_read(dest, at, buf, off - at < 4096 ? off - at : 4096)) > 0) {
-				cur.crc = crc32_update(cur.crc, buf, k);
-				at += k;
-			}
-		}
-		str_copy(cur.path, dest, sizeof(cur.path));
-	}
-	cur.crc = crc32_update(cur.crc, q->post, blen);
-	cur.at = off + blen;
-	if (cur.at < size) {
-		char t[24];
-		snprintf(t, sizeof(t), "at %ld\n", cur.at);
+	/* the CRC is the reader's (xfer.c takes it as it reads, from the same bytes): no second one here */
+	if (off + blen < size) {
+		char t[32];
+		snprintf(t, sizeof(t), "at %ld\n", off + blen);
 		return say(a, 200, t);
 	}
-	cur.path[0] = 0;
-	if (!crc || strtoul(crc, 0, 16) != cur.crc) {
-		char t[24];
+	if (!crc) {
 		fs_remove(dest);
-		snprintf(t, sizeof(t), "crc %08lx\n", cur.crc);
-		return say(a, crc ? 422 : 400, t);
+		return say(a, 400, "the last piece needs the file's crc\n");
 	}
 	fs_settime(dest, (unsigned short)qnum(r, "date", 0), (unsigned short)qnum(r, "time", 0));
 	{
-		long k = snprintf(line, sizeof(line), "%ld\t%ld\t%ld\t%ld\t%08lx\t%c%s\n", size, qnum(r, "date", 0),
-				  qnum(r, "time", 0), qnum(r, "attr", 0) & ~0x20, cur.crc, rel[0], arg(r, "p") + 1);
+		SBUF l;
 		char p[LP];
+		int bad;
+		sb_init(&l);
+		line[0] = rel[0];
+		str_copy(line + 1, arg(r, "p") + 1, sizeof(line) - 1);
+		put_line(&l, size, (unsigned)qnum(r, "date", 0), (unsigned)qnum(r, "time", 0),
+			 (unsigned)(qnum(r, "attr", 0) & ~0x20), fhex(crc), line);
 		cat(p, r->dir, "SAFE.NEW");
-		if (append(p, line, k) < 0)
+		bad = append(p, l.s, l.len) < 0;
+		sb_free(&l);
+		if (bad)
 			return say(a, 507, "the disk is full\n");
 	}
 	return say(a, 200, "safe\n");
@@ -811,9 +850,32 @@ typedef struct {
 	unsigned long crc;
 } NENT;
 
-static int by_path(const void *x, const void *y)
+/* by path, a merge a pass (qsort gives no turns: 300 files took an 8 MHz ST 345 ms) */
+static int msort(NENT *e, long n)
 {
-	return strcmp(((const NENT *)x)->path, ((const NENT *)y)->path);
+	NENT *t = malloc((n ? n : 1) * sizeof(NENT)), *src = e, *dst = t, *x;
+	long w, i;
+	if (!t)
+		return -1;
+	for (w = 1; w < n; w <<= 1) {
+		for (i = 0; i < n; i += 2 * w) {
+			long a = i, am = i + w < n ? i + w : n, b = am, bm = i + 2 * w < n ? i + 2 * w : n, k = i;
+			while (a < am && b < bm)
+				dst[k++] = strcmp(src[a].path, src[b].path) <= 0 ? src[a++] : src[b++];
+			while (a < am)
+				dst[k++] = src[a++];
+			while (b < bm)
+				dst[k++] = src[b++];
+			turn();
+		}
+		x = src;
+		src = dst;
+		dst = x;
+	}
+	if (src != e)
+		memcpy(e, src, n * sizeof(NENT));
+	free(t);
+	return 0;
 }
 
 /* a version's name: the clock's, after the newest */
@@ -846,6 +908,7 @@ static void apply(LREQ *r, MANIFEST *nm, MANIFEST *om, long prev, MANIFEST *safe
 	long i;
 	for (i = 0; i < nm->n; i++) {
 		MENT *e = &nm->e[i], *s;
+		turn();
 		if (safe && (!(s = man_find(safe, e->path)) || s->size != e->size || s->date != e->date ||
 			     s->time != e->time))
 			continue;
@@ -871,6 +934,7 @@ static void apply(LREQ *r, MANIFEST *nm, MANIFEST *om, long prev, MANIFEST *safe
 	}
 	for (i = 0; om && i < om->n; i++) {
 		MENT *e = &om->e[i];
+		turn();
 		if (man_find(nm, e->path) || rel_of(e->path, rel, sizeof(rel)) < 0)
 			continue;
 		sub_path(r, "LATEST", rel, lat);
@@ -1032,10 +1096,11 @@ static int do_commit(LREQ *r, ANS *a)
 		if (k < 4 || !c || !*c)
 			continue;
 		x.path = c;
-		x.size = atol(f[0]);
-		x.date = (unsigned short)atol(f[1]);
-		x.time = (unsigned short)atol(f[2]);
-		x.attr = (unsigned char)(atol(f[3]) & ~0x20);
+		x.size = fnum(f[0]);
+		x.date = (unsigned short)fnum(f[1]);
+		x.time = (unsigned short)fnum(f[2]);
+		x.attr = (unsigned char)(fnum(f[3]) & ~0x20);
+		turn();
 		if ((m = man_find(&safe, c)) && m->size == x.size && m->date == x.date && m->time == x.time)
 			x.crc = m->crc;
 		else if ((m = man_find(&before, c)) && m->size == x.size && m->date == x.date && m->time == x.time)
@@ -1070,15 +1135,20 @@ static int do_commit(LREQ *r, ANS *a)
 		say(a, 500, "not enough memory\n");
 		goto done;
 	}
-	qsort(ne, nn, sizeof(NENT), by_path);
+	if (msort(ne, nn) < 0) {
+		say(a, 500, "not enough memory\n");
+		goto done;
+	}
 	{
 		char name[24];
 		new_name(v, n, name);
 		sb_printf(&out, "EBACKUP 1 %s %ld\n", name, nn);
 	}
-	for (i = 0; i < nn; i++)
-		sb_printf(&out, "%ld\t%u\t%u\t%u\t%08lx\t%s\n", ne[i].size, ne[i].date, ne[i].time, ne[i].attr, ne[i].crc,
-			  ne[i].path);
+	sb_room(&out, nn * 48);
+	for (i = 0; i < nn; i++) {
+		put_line(&out, ne[i].size, ne[i].date, ne[i].time, ne[i].attr, ne[i].crc, ne[i].path);
+		turn();
+	}
 	/* the journal first: from here a cut is finished at the next begin */
 	cat(p, r->dir, "COMMIT.NEW");
 	if (save(p, out.s, out.len) < 0) {
@@ -1133,6 +1203,7 @@ int lg_request(const HTTPREQ *q, SBUF *body, long max, HTTPRESP *rs, char *err, 
 		return 0;
 	}
 	turn_at = pf_ms();
+	man_turn = turn;
 	a.body = body;
 	a.max = max;
 	a.status = 404;
@@ -1163,6 +1234,7 @@ int lg_request(const HTTPREQ *q, SBUF *body, long max, HTTPRESP *rs, char *err, 
 	else
 		say(&a, 404, "no such request\n");
 	rs->status = a.status;
+	man_turn = 0;
 	return 1;
 }
 
