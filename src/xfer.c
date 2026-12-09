@@ -15,6 +15,9 @@
 #include "util.h"
 
 #define LIST_PIECE 32768L	/* a list request's most */
+#define IO_MOST 16384L		/* a read's most (io_step) */
+#define IO_QUICK 8UL		/* ms: a read quicker than this, the next one twice as big */
+#define IO_SLOW 25UL		/* ms: one slower, the next half as big */
 #define ANSWER_MAX (4L << 20)	/* a manifest's most: some 60,000 files */
 #define QUERY 2048
 
@@ -252,20 +255,45 @@ static int send_piece(BACKUP *b, SBUF *ans)
 		/* steps for the disk, the next for the Gateway: the two in one took an 8 MHz ST over a job's
 		   100 ms; and the piece read read_step bytes a step, its CRC with them (32 KB in one step took a
 		   stock Falcon 105-155 ms, 8 Dec 2026) */
-		long want = n - b->rd;
-		if (b->read_step > 0 && want > b->read_step)
-			want = b->read_step;
-		r = want ? fs_read(f->path, b->off + b->rd, b->buf + b->rd, want) : 0;
-		if (r != want) {			/* shorter, or gone: it changed */
-			b->rd = 0;
-			again(b);
-			return 1;
+		unsigned long t;
+		long want = n - b->io, c;
+		/* a read when what is read is all checked: as much as the disk gives quickly (an open on a real
+		   disk costs a directory search; 8 a piece of 32 KB took the owner's Falcon ~215 ms between pieces,
+		   9 Dec 2026), then the CRC of what is read, a read_step at a time, while the slice lasts */
+		if (b->rd >= b->io && want > 0) {
+			long step = b->io_step > 0 ? b->io_step : b->read_step;
+			if (b->read_step > 0 && want > step)
+				want = step;
+			t = pf_ms();
+			r = fs_read(f->path, b->off + b->io, b->buf + b->io, want);
+			t = pf_ms() - t;
+			b->rd_ms += t;
+			b->opens++;
+			if (r != want) {		/* shorter, or gone: it changed */
+				b->rd = b->io = 0;
+				again(b);
+				return 1;
+			}
+			b->io += want;
+			if (b->read_step > 0 && want == step) {
+				if (t < IO_QUICK && step < IO_MOST)
+					b->io_step = step * 2;
+				else if (t > IO_SLOW && step > b->read_step)
+					b->io_step = step / 2;
+			}
 		}
-		b->crc = crc32_update(b->crc, b->buf + b->rd, want);
-		b->rd += want;
+		t = pf_ms();
+		do {
+			c = b->io - b->rd;
+			if (b->read_step > 0 && c > b->read_step)
+				c = b->read_step;
+			b->crc = crc32_update(b->crc, b->buf + b->rd, c);
+			b->rd += c;
+		} while (b->rd < b->io && b->read_step > 0 && pf_ms() - t < (unsigned long)eb_slice_ms / 2);
+		b->crc_ms += pf_ms() - t;
 		if (b->rd < n)
 			return 1;
-		b->rd = 0;
+		b->rd = b->io = 0;
 		if (last) {
 			FSENT now;
 			if (fs_stat(f->path, &now) < 0 || now.size != f->size || now.date != f->date ||

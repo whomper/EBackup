@@ -577,10 +577,18 @@ static void finished(int r)
 		log_end(t, job.bytes_sent, send_at ? pf_ms() - send_at : pf_ms() - started);
 		if (job.ex_n) {
 			/* where the time went, the Gateway's exchanges (xfer.c's ex_log, one line each above) */
-			char n[160];
+			char n[200];
 			snprintf(n, sizeof(n), "%ld exchanges: sending %lu.%lu s, the answers %lu.%lu s, between them %lu.%lu s",
 				 job.ex_n, job.ex_send / 1000, job.ex_send / 100 % 10, job.ex_answer / 1000,
 				 job.ex_answer / 100 % 10, job.ex_gap / 1000, job.ex_gap / 100 % 10);
+			conn_log("EBACKUP", " -- ", n, (long)strlen(n));
+		}
+		if (job.opens) {
+			/* and between them: the disk (a read, each a file's opening) and the CRC */
+			char n[160];
+			snprintf(n, sizeof(n), "reading %lu.%lu s (%ld reads, the last %ld KB), the CRC %lu.%lu s",
+				 job.rd_ms / 1000, job.rd_ms / 100 % 10, job.opens,
+				 (job.io_step ? job.io_step : job.read_step) >> 10, job.crc_ms / 1000, job.crc_ms / 100 % 10);
 			conn_log("EBACKUP", " -- ", n, (long)strlen(n));
 		}
 	}

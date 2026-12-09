@@ -68,7 +68,12 @@ typedef struct {
 	unsigned long crc;		/* of what was sent of it */
 	short tries;			/* reads of this file begun (a file that changes: twice) */
 	short have;			/* the piece read and checked, or the list's part made: sent at the next step */
-	long rd;			/* how much of the piece is read so far */
+	long rd;			/* how much of the piece is CRC-checked so far */
+	long io;			/* how much of it is read so far (one open a read: io_step at most) */
+	long io_step;			/* a read's size, to the disk's pace: doubled up to IO_MOST while a read is
+					   quick, halved down to read_step when one is slow (0: read_step) */
+	unsigned long rd_ms, crc_ms;	/* the time in all spent reading and CRC-checking, for the log */
+	long opens;			/* the reads (each a file's opening) */
 	long read_step;			/* the most a step reads of it (0: the whole piece; the UI's, by the CPU) */
 	char *list;			/* the list's part made (send_list), its length */
 	long list_len;
