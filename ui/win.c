@@ -1464,7 +1464,7 @@ void win_message(short *msg)
 		break;
 	}
 	case WM_CLOSED:
-		if (!running)
+		if (!running || job_remote())
 			main_closed();
 		break;
 	case WM_ARROWED:		/* the pane under the pointer, else the sliders' (D37) */

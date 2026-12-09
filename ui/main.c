@@ -309,8 +309,8 @@ static void idle(void)
 
 static void do_quit(void)
 {
-	if (running)
-		return;
+	if (running && !job_remote())
+		return;		/* (the accessory's backup carries on without the program) */
 	quit = 1;
 }
 

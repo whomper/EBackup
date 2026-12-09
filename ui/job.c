@@ -28,6 +28,7 @@ static BACKUP job;			/* the job running, or the last Compare's (the right pane s
 static short have_job;
 static unsigned long started;
 static BSET *job_set;
+static short acc_job;			/* the backup running is EBACKUP.ACC's: its EB_STATE drives the line */
 static unsigned long status_at;	/* the status line last drawn during a job (status_due) */
 
 /* the folders of a set, as the walk takes them */
@@ -43,7 +44,8 @@ int job_can(short cmd)
 	switch (cmd) {
 	case C_STOP: return running;
 	case C_ABOUT: case C_HELP: case C_KEYS: return 1;
-	case C_QUIT: case C_SETTINGS: case C_LOG: case C_NEWSET: return !running;
+	case C_QUIT: return !running || acc_job;	/* the accessory's backup carries on without the program */
+	case C_SETTINGS: case C_LOG: case C_NEWSET: return !running;
 	case C_SELALL: return files_selected() >= 0 && have_job && !running && job.compare;
 	case C_EDITSET: case C_DELSET: return !running && s;
 	case C_BACKUP: case C_COMPARE: return !running && s && s->nfolder > 0 && (s->dest[0] || opt.gate[0]);
@@ -156,7 +158,6 @@ static long piece_size(void)
 
 static short counts_due, gateway_due, show_due;
 
-static short acc_job;			/* the backup running is EBACKUP.ACC's: its EB_STATE drives the line */
 static short acc_ap = -1;		/* its ap_id */
 static short acc_stop_sent;
 static unsigned long acc_heard;	/* its last EB_STATE */
