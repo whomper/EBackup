@@ -7,6 +7,8 @@
  * file changing while it is read are the test's to set:
  *
  *   itest PORT STORE
+ *   itest local		the same against a folder on a drive (src/localgate.c, decided 9 Dec 2026),
+ *				E:\BACKUP in the tests' file system
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,6 +18,7 @@
 #include "manifest.h"
 #include "http.h"
 #include "conn.h"
+#include "localgate.h"
 #include "fakefs.h"
 #include "util.h"
 
@@ -24,15 +27,37 @@ static int fails, checks;
 
 static unsigned short port;
 static const char *store;
+static const char *gate = "127.0.0.1";	/* or the folder's base, local */
+static int local;
+extern int lg_test_cut;
+
+/* a request's url: the Gateway's or the folder's */
+static void url_of(char *url, long size, const char *what)
+{
+	if (local)
+		snprintf(url, size, "%s/v1/%s", gate, what);
+	else
+		snprintf(url, size, "http://127.0.0.1:%u/v1/%s", port, what);
+}
+
+static int get(const char *url, SBUF *body, HTTPRESP *rs)
+{
+	HTTPREQ q;
+	char err[100];
+	memset(&q, 0, sizeof(q));
+	q.url = url;
+	q.flags = HTTP_ANY;
+	return gate_request(&q, body, 1L << 20, rs, err, sizeof(err));
+}
 static const char *roots[] = { "C:\\DOCS", "C:\\*.ACC" };
-static SCANSET walk = { roots, 2, "*.BAK", 1 };
+static SCANSET walk = { roots, 2, "*.BAK", 1, 0 };
 static long read_step;			/* the next backups' read_step (0: a piece a step) */
 
 /* a backup run to its end (or stop_after steps): its result, b kept for the checks */
 static int backup(BACKUP *b, const char *set, short clearbit, long piece, int stop_after)
 {
 	int r, steps = 0;
-	CHECK(bk_begin(b, "127.0.0.1", port, "Falcon", set, &walk, 3, clearbit, piece) == 0);
+	CHECK(bk_begin(b, gate, port, "Falcon", set, &walk, 3, clearbit, piece) == 0);
 	b->read_step = read_step;
 	while ((r = bk_step(b)) > 0)
 		if (++steps == stop_after)
@@ -55,13 +80,14 @@ static int same_bytes(const char *set, const char *version, const char *path)
 	FAKEFILE *f = fake_find(path);
 	long i;
 	int ok;
-	snprintf(url, sizeof(url), "http://127.0.0.1:%u/v1/file", port);
+	url_of(url, sizeof(url), "file");
 	url_add(url, sizeof(url), "a", "Falcon");
 	url_add(url, sizeof(url), "s", set);
 	url_add(url, sizeof(url), "v", version);
 	url_add(url, sizeof(url), "p", path);
 	sb_init(&body);
-	ok = http_get(url, HTTP_ANY, 0, 0, &body, 1L << 20, &rs, err, sizeof(err)) && rs.status == 200 &&
+	(void)err;
+	ok = get(url, &body, &rs) && rs.status == 200 &&
 	     f && body.len == f->size;
 	for (i = 0; ok && i < body.len; i++)
 		ok = (unsigned char)body.s[i] == fake_byte(f, i);
@@ -79,16 +105,17 @@ static int restore(RESTORE *r, const char *set, const char *version, const char 
 	MANIFEST m;
 	long i;
 	int res, asks = 0;
-	snprintf(url, sizeof(url), "http://127.0.0.1:%u/v1/manifest", port);
+	url_of(url, sizeof(url), "manifest");
 	url_add(url, sizeof(url), "a", "Falcon");
 	url_add(url, sizeof(url), "s", set);
 	url_add(url, sizeof(url), "v", version);
 	sb_init(&body);
-	if (!http_get(url, HTTP_ANY, 0, 0, &body, 1L << 20, &rs, err, sizeof(err)) || rs.status != 200)
+	(void)err;
+	if (!get(url, &body, &rs) || rs.status != 200)
 		return sb_free(&body), -9;
 	if (!man_parse(&m, body.s, body.len))
 		return -9;
-	CHECK(rs_begin(r, "127.0.0.1", port, "Falcon", set, version, answer != 0, piece) == 0);
+	CHECK(rs_begin(r, gate, port, "Falcon", set, version, answer != 0, piece) == 0);
 	for (i = 0; i < m.n; i++) {
 		const MENT *e = &m.e[i];
 		if (only && strncmp(e->path, only, strlen(only)))
@@ -126,7 +153,13 @@ static int same_file(const char *path, const char *made, long size)
 
 static void files(void)
 {
-	fake_clear();
+	if (local) {
+		int i;
+		for (i = fake_n - 1; i >= 0; i--)
+			if (fake_fs[i].path[0] != 'E')
+				fs_remove(fake_fs[i].path);
+	} else
+		fake_clear();
 	fake_add("C:\\DOCS", 0, 0, 0, FA_DIR);
 	fake_add("C:\\DOCS\\BUDGET.XLS", 100000, 0x5588, 0x9000, FA_ARCH);	/* 13 pieces of 8 KB */
 	fake_add("C:\\DOCS\\NOTES.DOC", 12000, 0x5582, 0x1000, FA_ARCH);
@@ -138,14 +171,202 @@ static void files(void)
 	fake_add("C:\\NOT.PRG", 4000, 0x5582, 0x1000, FA_ARCH);
 }
 
+/* a version's file, its size (-1 none) and whether its bytes are the ones made from made's path */
+static long sized(const char *set, const char *version, const char *path, const char *made, int *same)
+{
+	char url[600];
+	SBUF body;
+	HTTPRESP rs;
+	long n = -1, i;
+	url_of(url, sizeof(url), "file");
+	url_add(url, sizeof(url), "a", "Falcon");
+	url_add(url, sizeof(url), "s", set);
+	url_add(url, sizeof(url), "v", version);
+	url_add(url, sizeof(url), "p", path);
+	sb_init(&body);
+	if (get(url, &body, &rs) && rs.status == 200)
+		n = body.len;
+	if (same) {
+		FAKEFILE g;
+		memset(&g, 0, sizeof(g));
+		strcpy(g.path, made);
+		*same = n >= 0;
+		for (i = 0; *same && i < n; i++)
+			*same = (unsigned char)body.s[i] == fake_byte(&g, i);
+	}
+	sb_free(&body);
+	return n;
+}
+
+static int count_under(const char *prefix)
+{
+	int i, n = 0;
+	for (i = 0; i < fake_n; i++)
+		if (!strncmp(fake_fs[i].path, prefix, strlen(prefix)) && !(fake_fs[i].attr & FA_DIR))
+			n++;
+	return n;
+}
+
+/* a drive's store alone: the newest as plain files, older versions as the copies changed, a commit cut short */
+static void local_only(void)
+{
+	BACKUP b;
+	char v1[24], v2[24], v3[24];
+	int same;
+	/* 12. three versions: NOTES.DOC changed in the second, EMAIL.ACC gone in the third */
+	files();
+	CHECK(backup(&b, "Older", 1, 8192, 0) == 0);
+	strcpy(v1, b.version);
+	bk_free(&b);
+	CHECK(fake_find("E:\\BACKUP\\OLDER\\LATEST\\C\\DOCS\\BUDGET.XLS") != 0);	/* plain files, to open */
+	CHECK(fake_find("E:\\BACKUP\\OLDER\\LATEST\\C\\DOCS\\BUDGET.XLS")->date == 0x5588);
+	CHECK(fake_find("E:\\BACKUP\\OLDER\\M\\00000001.MAN") != 0);
+	fake_find("C:\\DOCS\\NOTES.DOC")->size = 13000;
+	fake_find("C:\\DOCS\\NOTES.DOC")->attr |= FA_ARCH;
+	CHECK(backup(&b, "Older", 1, 8192, 0) == 0 && b.files_sent == 1);
+	strcpy(v2, b.version);
+	bk_free(&b);
+	CHECK(fake_find("E:\\BACKUP\\OLDER\\V\\00000001\\C\\DOCS\\NOTES.DOC") != 0);	/* the old copy, moved */
+	CHECK(count_under("E:\\BACKUP\\OLDER\\V\\00000001\\") == 1);			/* and nothing else */
+	fake_find("C:\\EMAIL.ACC")->path[0] = 'X';
+	CHECK(backup(&b, "Older", 1, 8192, 0) == 0 && b.files_sent == 0 && b.scan.count[SM_DELETED] == 1);
+	strcpy(v3, b.version);
+	bk_free(&b);
+	CHECK(!fake_find("E:\\BACKUP\\OLDER\\LATEST\\C\\EMAIL.ACC"));
+	CHECK(fake_find("E:\\BACKUP\\OLDER\\V\\00000002\\C\\EMAIL.ACC") != 0);
+	CHECK(!fake_find("E:\\BACKUP\\OLDER\\NEW"));					/* the backup's leftovers gone */
+	/* each version's files, as they were */
+	CHECK(sized("Older", v1, "C:\\DOCS\\NOTES.DOC", "C:\\DOCS\\NOTES.DOC", &same) == 12000 && same);
+	CHECK(sized("Older", v2, "C:\\DOCS\\NOTES.DOC", "C:\\DOCS\\NOTES.DOC", &same) == 13000 && same);
+	CHECK(sized("Older", v3, "C:\\DOCS\\NOTES.DOC", "C:\\DOCS\\NOTES.DOC", &same) == 13000 && same);
+	CHECK(sized("Older", v1, "C:\\EMAIL.ACC", "C:\\EMAIL.ACC", &same) == 4000 && same);
+	CHECK(sized("Older", v2, "C:\\EMAIL.ACC", "C:\\EMAIL.ACC", &same) == 4000 && same);
+	CHECK(sized("Older", v3, "C:\\EMAIL.ACC", "C:\\EMAIL.ACC", 0) == -1);
+	CHECK(sized("Older", v1, "C:\\DOCS\\BUDGET.XLS", "C:\\DOCS\\BUDGET.XLS", &same) == 100000 && same);
+	/* a piece of an older one (Restore's Range) */
+	{
+		char url[600];
+		SBUF body;
+		HTTPRESP rs;
+		HTTPREQ q;
+		char err[100];
+		url_of(url, sizeof(url), "file");
+		url_add(url, sizeof(url), "a", "Falcon");
+		url_add(url, sizeof(url), "s", "Older");
+		url_add(url, sizeof(url), "v", v1);
+		url_add(url, sizeof(url), "p", "C:\\DOCS\\NOTES.DOC");
+		memset(&q, 0, sizeof(q));
+		q.url = url;
+		q.range_from = 100;
+		q.range_to = 199;
+		sb_init(&body);
+		CHECK(gate_request(&q, &body, 1 << 20, &rs, err, sizeof(err)) && rs.status == 206 && body.len == 100);
+		sb_free(&body);
+		/* history and counts, as backupgate gives them */
+		url_of(url, sizeof(url), "history");
+		url_add(url, sizeof(url), "a", "Falcon");
+		url_add(url, sizeof(url), "s", "Older");
+		url_add(url, sizeof(url), "p", "C:\\EMAIL.ACC");
+		sb_init(&body);
+		CHECK(get(url, &body, &rs) && rs.status == 200 && body.s && !strncmp(body.s, v2, strlen(v2)) &&
+		      strstr(body.s, v1) && !strstr(body.s, v3));
+		sb_free(&body);
+		url_of(url, sizeof(url), "counts");
+		url_add(url, sizeof(url), "a", "Falcon");
+		url_add(url, sizeof(url), "s", "Older");
+		sb_init(&body);
+		CHECK(get(url, &body, &rs) && rs.status == 200 && body.s &&
+		      strstr(body.s, "2\tC:\\EMAIL.ACC\n") && strstr(body.s, "3\tC:\\DOCS\\BUDGET.XLS\n"));
+		CHECK(body.s && strstr(body.s, "3\tC:\\DOCS\\BUDGET.XLS\n") < strstr(body.s, "2\tC:\\EMAIL.ACC\n"));
+		sb_free(&body);
+	}
+	/* 13. a fourth: beyond Keep up to 3 the oldest goes, its copies and its list */
+	fake_find("C:\\DOCS\\INVOICE.TXT") ? (void)0 : fake_add("C:\\DOCS\\INVOICE.TXT", 700, 1, 1, FA_ARCH);
+	CHECK(backup(&b, "Older", 1, 8192, 0) == 0);
+	bk_free(&b);
+	CHECK(!fake_find("E:\\BACKUP\\OLDER\\V\\00000001\\C\\DOCS\\NOTES.DOC"));
+	CHECK(!fake_find("E:\\BACKUP\\OLDER\\M\\00000001.MAN") && fake_find("E:\\BACKUP\\OLDER\\M\\00000004.MAN"));
+	CHECK(sized("Older", v1, "C:\\DOCS\\NOTES.DOC", "C:\\DOCS\\NOTES.DOC", 0) == -1);
+	CHECK(sized("Older", v2, "C:\\EMAIL.ACC", "C:\\EMAIL.ACC", &same) == 4000 && same);
+	/* 14. a commit cut short (the power gone after two files moved): the next backup finishes it first */
+	fake_find("C:\\DOCS\\NOTES.DOC")->size = 9000;
+	fake_find("C:\\DOCS\\NOTES.DOC")->attr |= FA_ARCH;
+	fake_find("C:\\DOCS\\BUDGET.XLS")->size = 90000;
+	fake_find("C:\\DOCS\\BUDGET.XLS")->attr |= FA_ARCH;
+	fake_find("C:\\DOCS\\SUB\\L\x82TTRE.TXT")->size = 200;
+	fake_find("C:\\DOCS\\SUB\\L\x82TTRE.TXT")->attr |= FA_ARCH;
+	lg_test_cut = 2;
+	CHECK(backup(&b, "Older", 1, 8192, 0) == -1);
+	bk_free(&b);
+	CHECK(fake_find("E:\\BACKUP\\OLDER\\COMMIT.NEW") != 0);
+	CHECK(backup(&b, "Older", 1, 8192, 0) == 0 && b.files_sent == 0);
+	bk_free(&b);
+	CHECK(!fake_find("E:\\BACKUP\\OLDER\\COMMIT.NEW"));
+	{
+		char url[600];
+		SBUF body;
+		HTTPRESP rs;
+		int lines = 0;
+		long i;
+		char newest[24] = "";
+		url_of(url, sizeof(url), "versions");
+		url_add(url, sizeof(url), "a", "Falcon");
+		url_add(url, sizeof(url), "s", "Older");
+		sb_init(&body);
+		CHECK(get(url, &body, &rs) && rs.status == 200);
+		for (i = 0; i < body.len; i++)
+			lines += body.s[i] == '\n';
+		CHECK(lines == 3);
+		for (i = 0; body.s && body.s[i] && body.s[i] != '\t' && i < 23; i++)
+			newest[i] = body.s[i];
+		newest[i] = 0;
+		{
+			/* the one before it: the version the cut commit made, finished */
+			char *l2 = body.s ? strchr(body.s, '\n') : 0, cutv[24];
+			for (i = 0; l2 && l2[1 + i] && l2[1 + i] != '\t' && i < 23; i++)
+				cutv[i] = l2[1 + i];
+			cutv[i] = 0;
+			CHECK(sized("Older", cutv, "C:\\DOCS\\NOTES.DOC", "C:\\DOCS\\NOTES.DOC", &same) == 9000 && same);
+			CHECK(sized("Older", cutv, "C:\\DOCS\\BUDGET.XLS", "C:\\DOCS\\BUDGET.XLS", &same) == 90000 && same);
+		}
+		sb_free(&body);
+		/* the cut version (the one before the last) and the last both whole */
+		CHECK(sized("Older", newest, "C:\\DOCS\\NOTES.DOC", "C:\\DOCS\\NOTES.DOC", &same) == 9000 && same);
+		CHECK(sized("Older", newest, "C:\\DOCS\\BUDGET.XLS", "C:\\DOCS\\BUDGET.XLS", &same) == 90000 && same);
+		CHECK(sized("Older", newest, "C:\\DOCS\\SUB\\L\x82TTRE.TXT", "C:\\DOCS\\SUB\\L\x82TTRE.TXT", &same) == 200 &&
+		      same);
+	}
+	/* 15. the backup folder inside a set's own folders is never backed up */
+	{
+		static const char *r2[] = { "E:\\" };
+		SCANSET w2 = { r2, 1, "", 1, "E:\\BACKUP" };
+		BACKUP c;
+		int st;
+		fake_add("E:\\MINE.TXT", 10, 1, 1, FA_ARCH);
+		CHECK(bk_begin(&c, gate, 0, "Falcon", "Whole", &w2, 3, 1, 8192) == 0);
+		while ((st = bk_step(&c)) > 0)
+			;
+		CHECK(st == 0 && c.files_sent == 1 && c.scan.nf == 1);
+		bk_free(&c);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	BACKUP b;
 	char v1[24], cmd[600];
-	if (argc < 3)
+	if (argc == 2 && !strcmp(argv[1], "local")) {
+		local = 1;
+		gate = "file:E:\\BACKUP";
+		port = 0;
+		fake_clear();
+		fake_add("E:\\BACKUP", 0, 0, 0, FA_DIR);
+	} else if (argc < 3)
 		return 2;
-	port = (unsigned short)atoi(argv[1]);
-	store = argv[2];
+	else {
+		port = (unsigned short)atoi(argv[1]);
+		store = argv[2];
+	}
 	setvbuf(stdout, 0, _IONBF, 0);
 	strcpy(http_user_agent, "EBackup/test (Atari)");
 
@@ -240,7 +461,9 @@ int main(int argc, char **argv)
 	read_step = 0;
 	bk_free(&b);
 
-	/* 8. a file the Gateway has in no version (the versions removed by hand): sent when commit says so */
+	/* 8. a file the Gateway has in no version (the versions removed by hand): sent when commit says so (the
+	   Gateway's: a drive's store trusts its LATEST, so as not to look at every file each backup) */
+	if (!local) {
 	files();
 	CHECK(backup(&b, "Missing", 1, 8192, 0) == 0);
 	bk_free(&b);
@@ -250,6 +473,7 @@ int main(int argc, char **argv)
 	CHECK(b.scan.count[SM_SAME] == 5 && b.files_sent == 1 && b.rounds == 1);
 	CHECK(same_bytes("Missing", b.version, "C:\\DOCS\\BUDGET.XLS"));
 	bk_free(&b);
+	}
 
 	/* 9. versions beyond "Keep up to N" (3 here) gone on the Gateway */
 	{
@@ -259,11 +483,12 @@ int main(int argc, char **argv)
 		char err[100];
 		int lines = 0;
 		long i;
-		snprintf(url, sizeof(url), "http://127.0.0.1:%u/v1/versions", port);
+		url_of(url, sizeof(url), "versions");
 		url_add(url, sizeof(url), "a", "Falcon");
 		url_add(url, sizeof(url), "s", "Documents");
 		sb_init(&body);
-		CHECK(http_get(url, HTTP_ANY, 0, 0, &body, 1L << 16, &rs, err, sizeof(err)) && rs.status == 200);
+		(void)err;
+		CHECK(get(url, &body, &rs) && rs.status == 200);
 		for (i = 0; i < body.len; i++)
 			lines += body.s[i] == '\n';
 		CHECK(lines == 3);
@@ -302,15 +527,22 @@ int main(int argc, char **argv)
 		CHECK(r.error == XE_STOPPED && r.files_done == 0);
 		rs_free(&r);
 		/* a file the version hasn't: the Gateway's refusal, said */
-		CHECK(rs_begin(&r, "127.0.0.1", port, "Falcon", "Back", v1, 0, 8192) == 0);
+		CHECK(rs_begin(&r, gate, port, "Falcon", "Back", v1, 0, 8192) == 0);
 		CHECK(rs_add(&r, "C:\\NO.TXT", "D:\\NO.TXT", 10, 0, 0, 0, 0) == 0);
 		CHECK(rs_step(&r) == -1 && r.error == XE_REFUSED && r.status == 404);
 		rs_free(&r);
 	}
 
-	/* 11. no Gateway there: said, not hung */
+	if (local)
+		local_only();
+
+	/* 11. no Gateway there (no folder): said, not hung */
 	http_close_all();
 	port = 1;
+	if (local) {
+		gate = "file:Q:\\NONE";
+		port = 0;
+	}
 	CHECK(backup(&b, "Documents", 1, 8192, 0) == -1 && b.error == XE_GATE);
 	bk_free(&b);
 

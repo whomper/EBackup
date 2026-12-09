@@ -10,6 +10,7 @@
 #include "xfer.h"
 #include "scan.h"
 #include "http.h"
+#include "localgate.h"
 #include "conn.h"
 #include "crc32.h"
 #include "util.h"
@@ -51,7 +52,11 @@ int rs_begin(RESTORE *r, const char *gate, unsigned short port, const char *atar
 	     const char *version, short askover, long piece)
 {
 	memset(r, 0, sizeof(*r));
-	snprintf(r->base, sizeof(r->base), "http://%s:%u", gate, port);
+	/* port 0: gate is a base already ("file:D:\\BACKUP", a folder on a drive: localgate.h) */
+	if (port)
+		snprintf(r->base, sizeof(r->base), "http://%s:%u", gate, port);
+	else
+		str_copy(r->base, gate, sizeof(r->base));
 	str_copy(r->atari, atari, sizeof(r->atari));
 	str_copy(r->set, set, sizeof(r->set));
 	str_copy(r->version, version, sizeof(r->version));
@@ -188,7 +193,7 @@ int rs_step(RESTORE *r)
 	q.range_from = r->off;
 	q.range_to = r->off + n - 1;
 	sb_init(&body);
-	if (!http_request(&q, &body, n + 16, &rs, err, sizeof(err))) {
+	if (!gate_request(&q, &body, n + 16, &rs, err, sizeof(err))) {
 		sb_free(&body);
 		return fail(r, conn_stop ? XE_STOPPED : XE_GATE, err);
 	}

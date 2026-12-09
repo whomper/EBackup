@@ -40,7 +40,7 @@ typedef struct {
 #define RA_CANCEL  3
 
 typedef struct {
-	char base[96], atari[33], set[32], version[24];
+	char base[200], atari[33], set[32], version[24];
 	short askover;
 	long piece;
 	RITEM *it;

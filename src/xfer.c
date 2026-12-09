@@ -8,6 +8,7 @@
 #include <string.h>
 #include "xfer.h"
 #include "http.h"
+#include "localgate.h"
 #include "conn.h"
 #include "crc32.h"
 #include "util.h"
@@ -78,7 +79,7 @@ static int ask(BACKUP *b, const char *url, const char *post, long post_len, SBUF
 	q.ctype = post_len ? "application/octet-stream" : "text/plain";
 	q.timeout_ms = 30000;
 	sb_reset(ans);
-	if (!http_request(&q, ans, ANSWER_MAX, &rs, err, sizeof(err))) {
+	if (!gate_request(&q, ans, ANSWER_MAX, &rs, err, sizeof(err))) {
 		fail(b, conn_stop ? XE_STOPPED : XE_GATE, err);
 		return -1;
 	}
@@ -102,7 +103,11 @@ int bk_begin(BACKUP *b, const char *gate, unsigned short port, const char *atari
 	     const SCANSET *walk, short keep, short clearbit, long piece)
 {
 	memset(b, 0, sizeof(*b));
-	snprintf(b->base, sizeof(b->base), "http://%s:%u", gate, port);
+	/* port 0: gate is a base already ("file:D:\\BACKUP", a folder on a drive: localgate.h) */
+	if (port)
+		snprintf(b->base, sizeof(b->base), "http://%s:%u", gate, port);
+	else
+		str_copy(b->base, gate, sizeof(b->base));
 	str_copy(b->atari, atari, sizeof(b->atari));
 	str_copy(b->set, set, sizeof(b->set));
 	b->walk = *walk;

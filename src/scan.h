@@ -61,6 +61,11 @@ int fs_replace(const char *tmp, const char *dest);
 int fs_settime(const char *path, unsigned short date, unsigned short time);
 int fs_setattr(const char *path, unsigned char attr);
 int fs_remove(const char *path);
+/* the local store's (localgate.c): a file moved on the same drive (Frename); an empty folder removed;
+   is path a folder (a drive's root "D:" or "D:\" too)? */
+int fs_rename(const char *from, const char *to);
+int fs_rmdir(const char *dir);
+int fs_isdir(const char *path);
 
 /* the file as it is now (its size, date, time and attributes in e, the name
    left 0): 0, or < 0 when it is gone */
@@ -98,6 +103,8 @@ typedef struct {
 	int nroots;
 	const char *leaveout;
 	int datesize;			/* "Also compare date and size" */
+	const char *skip;		/* a folder left out wherever it is met: the set's own backup folder on a
+					   drive ("D:\\BACKUP", no last '\\'), so a set never backs its backups up; or 0 */
 } SCANSET;
 
 typedef struct {

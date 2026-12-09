@@ -152,3 +152,45 @@ int fs_remove(const char *path)
 	long r = Fdelete(path);
 	return r < 0 ? (int)r : 0;
 }
+
+int fs_rename(const char *from, const char *to)
+{
+	long r = Frename(from, to);
+	return r < 0 ? (int)r : 0;
+}
+
+int fs_rmdir(const char *dir)
+{
+	long r = Ddelete(dir);
+	return r < 0 ? (int)r : 0;
+}
+
+static int stop_one(void *u, const DR_ENT *d)
+{
+	(void)u;
+	(void)d;
+	return 1;
+}
+
+int fs_isdir(const char *path)
+{
+	void *old;
+	long r, n = (long)strlen(path);
+	char root[4];
+	/* a drive's root has no entry of its own: its being there is Drvmap's and a listing that works */
+	if (n == 2 || (n == 3 && path[2] == '\\')) {
+		int d = (path[0] & ~0x20) - 'A';
+		if (d < 0 || d > 31 || !((Drvmap() >> d) & 1))
+			return 0;
+		root[0] = path[0];
+		root[1] = ':';
+		root[2] = '\\';
+		root[3] = 0;
+		return dir_read(root, DR_NOLINKS, stop_one, 0) >= 0;
+	}
+	old = Fgetdta();
+	Fsetdta(&dta);
+	r = Fsfirst(path, FA_DIR | FA_RDONLY | FA_HIDDEN | FA_SYSTEM);
+	Fsetdta(old);
+	return r >= 0 && (dta.d_attrib & FA_DIR);
+}

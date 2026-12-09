@@ -68,6 +68,23 @@ static int left_out(const char *leaveout, const char *name)
 	return 0;
 }
 
+/* the backup folder met (letters' case aside: FAT's names are upper case, the folder typed may not be) */
+static int same_dir(const char *skip, const char *path)
+{
+	if (!skip || !*skip)
+		return 0;
+	for (; *skip && *path; skip++, path++) {
+		char a = *skip, b = *path;
+		if (a >= 'a' && a <= 'z')
+			a = (char)(a - 32);
+		if (b >= 'a' && b <= 'z')
+			b = (char)(b - 32);
+		if (a != b)
+			return 0;
+	}
+	return !*skip && !*path;
+}
+
 static int push(SCAN *s, const char *dir)
 {
 	char *d;
@@ -115,7 +132,7 @@ static int one(void *u, const FSENT *e)
 		path[n++] = '\\';
 	strcpy(path + n, e->name);
 	if (e->attr & FA_DIR) {
-		if (s->mask || left_out(s->set.leaveout, e->name))
+		if (s->mask || left_out(s->set.leaveout, e->name) || same_dir(s->set.skip, path))
 			return 0;
 		if (push(s, path) < 0)
 			goto mem;

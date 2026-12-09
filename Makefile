@@ -38,7 +38,7 @@ LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/ata
 
 # the engine (src/, no GEM: also built for this computer), the Atari runtime
 # and the GEM side; the lists grow with phase 1
-CORE    := manifest scan store xfer restore crc32 http conn inflate tls_none util dirlist futil
+CORE    := manifest scan store xfer restore localgate crc32 http conn inflate tls_none util dirlist futil
 ATARI   := libc tos gem fs_tos dirread plat_tos net_tos sting crash bigbuf
 UI      := main win draw font colours sets files job dialogs versions about \
            text panebar arrowed click iconify offdraw offpage dialog popup mbar aboutbox aboutline alert field \
@@ -113,18 +113,21 @@ $(OBJDIR)/unit: tests/host/unit.c $(HOSTSRC) $(HDRS) tests/host/fakefs.h | $(OBJ
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ tests/host/unit.c $(HOSTSRC)
 
 # make itest: the engine against a real backupgate, on a port and a store of
-# its own (tests/itest.py starts it)
+# its own (tests/itest.py starts it); and the same against a folder on a
+# drive (src/localgate.c), which make test runs too
 $(OBJDIR)/itest: tests/host/itest.c $(HOSTSRC) $(HDRS) tests/host/fakefs.h | $(OBJDIR)
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ tests/host/itest.c $(HOSTSRC)
 itest: $(OBJDIR)/itest
+	$(OBJDIR)/itest local
 	python3 tests/itest.py $(OBJDIR)/itest
 
 # what make test runs: the engine's tests, backupgate's tests, and where the cross compiler is
 # here, the 68000 build checked for odd word and long accesses (common's
 # oddaccess.py). It needs no cross compiler (CI's test job has none; its
 # Atari build job builds the program)
-test: $(OBJDIR)/unit gatetest
+test: $(OBJDIR)/unit $(OBJDIR)/itest gatetest
 	$(OBJDIR)/unit
+	$(OBJDIR)/itest local
 	@if command -v $(CC) >/dev/null 2>&1; then \
 	  $(MAKE) --no-print-directory binary/ebackup.prg && python3 common/tools/oddaccess.py $(OBJDIR)/ebackup.elf; \
 	else echo "no $(CC) here: the 68000 checks are the Atari build's"; fi

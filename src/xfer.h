@@ -50,7 +50,7 @@
 
 typedef struct {
 	/* given */
-	char base[96];			/* "http://192.168.1.x:8980" */
+	char base[200];			/* "http://192.168.1.x:8980" */
 	char atari[33], set[32];
 	SCANSET walk;
 	short keep;

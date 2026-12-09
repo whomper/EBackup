@@ -1,0 +1,1174 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 AERA | Erez Yaary */
+/*
+ * localgate.c - backupgate's requests answered from a folder on a drive
+ * (localgate.h says the layout).
+ */
+#include <stdio.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+#include "localgate.h"
+#include "manifest.h"
+#include "scan.h"
+#include "plat.h"
+#include "conn.h"
+#include "crc32.h"
+#include "util.h"
+
+#define LP 300			/* a path in the store */
+#define NQ 12			/* a request's keys */
+#define MAXV 200		/* versions a set (Settings keeps up to 99) */
+#define LIST_MAX (1L << 20)
+
+typedef struct {
+	char root[160];		/* the folder chosen, without its last '\' */
+	char verb[16];
+	const char *key[NQ];
+	char *val[NQ];
+	int nq;
+	char qbuf[1200];
+	char dir[LP];		/* the set's folder: root\DIR */
+} LREQ;
+
+typedef struct {
+	long num, files, bytes;
+	char name[24];
+} LVER;
+
+/* ---- small helpers ---- */
+
+static unsigned long turn_at;
+
+/* the machine's turn now and then, as http.c's waits give it */
+static void turn(void)
+{
+	unsigned long now = pf_ms();
+	if (now - turn_at >= 40) {
+		if (pf_idle)
+			pf_idle();
+		turn_at = pf_ms();
+	}
+}
+
+static int hexv(int c)
+{
+	return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+}
+
+int lg_is_local(const char *url)
+{
+	return url && !strncmp(url, "file:", 5);
+}
+
+static const char *arg(LREQ *r, const char *key)
+{
+	int i;
+	for (i = 0; i < r->nq; i++)
+		if (!strcmp(r->key[i], key))
+			return r->val[i];
+	return 0;
+}
+
+static long qnum(LREQ *r, const char *key, long dflt)
+{
+	const char *v = arg(r, key);
+	return v && *v ? atol(v) : dflt;
+}
+
+/* "file:D:\BACKUP\/v1/put?a=..": the folder, the request and its keys, decoded */
+static int parse(LREQ *r, const char *url)
+{
+	const char *v1 = 0, *p, *q;
+	char *o, *end;
+	long n;
+	memset(r, 0, sizeof(*r));
+	for (p = url + 5; (p = strstr(p, "/v1/")); p++)
+		v1 = p;
+	if (!v1)
+		return -1;
+	n = v1 - (url + 5);
+	while (n > 0 && url[5 + n - 1] == '\\')
+		n--;
+	if (n < 2 || n >= (long)sizeof(r->root))
+		return -1;
+	memcpy(r->root, url + 5, n);
+	r->root[n] = 0;
+	p = v1 + 4;
+	for (n = 0; *p && *p != '?' && n < (long)sizeof(r->verb) - 1; p++)
+		r->verb[n++] = *p;
+	r->verb[n] = 0;
+	if (*p != '?')
+		return 0;
+	o = r->qbuf;
+	end = r->qbuf + sizeof(r->qbuf) - 1;
+	for (q = p + 1; *q && r->nq < NQ && o < end;) {
+		r->key[r->nq] = o;
+		while (*q && *q != '=' && *q != '&' && o < end)
+			*o++ = *q++;
+		*o++ = 0;
+		r->val[r->nq] = o;
+		if (*q == '=')
+			for (q++; *q && *q != '&' && o < end; q++) {
+				if (*q == '%' && hexv(q[1]) >= 0 && hexv(q[2]) >= 0) {
+					*o++ = (char)(hexv(q[1]) * 16 + hexv(q[2]));
+					q += 2;
+				} else
+					*o++ = *q == '+' ? ' ' : *q;
+			}
+		*o++ = 0;
+		r->nq++;
+		if (*q == '&')
+			q++;
+	}
+	return 0;
+}
+
+/* an Atari path, checked as backupgate checks it: C:\DOCS\X.TXT -> C\DOCS\X.TXT */
+static int rel_of(const char *p, char *out, long size)
+{
+	long n;
+	const char *c, *seg;
+	if (!p || (n = (long)strlen(p)) < 4 || n + 1 > size || p[1] != ':' || p[2] != '\\')
+		return -1;
+	if (!((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')))
+		return -1;
+	for (seg = c = p + 3;; c++) {
+		if (!*c || *c == '\\') {
+			long len = c - seg;
+			if (!len || (len == 1 && seg[0] == '.') || (len == 2 && seg[0] == '.' && seg[1] == '.'))
+				return -1;
+			if (!*c)
+				break;
+			seg = c + 1;
+		} else if ((unsigned char)*c < 32 || *c == 127 || *c == '/')
+			return -1;
+	}
+	out[0] = (char)(p[0] & ~0x20);
+	strcpy(out + 1, p + 2);
+	return 0;
+}
+
+static int okname(const char *v)
+{
+	long n;
+	if (!v || !(n = (long)strlen(v)) || n > 32 || v[0] == '.' || v[0] == ' ' || v[n - 1] == ' ')
+		return 0;
+	for (; *v; v++)
+		if ((unsigned char)*v < 32 || strchr("/\\:*?\"<>|\x7f", *v))
+			return 0;
+	return 1;
+}
+
+/* a path in the store, cut at LP (vsnprintf: the store's paths are checked short enough at their start) */
+static void fmtp(char *out, const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(out, LP, fmt, ap);
+	va_end(ap);
+}
+
+static void cat(char *out, const char *a, const char *b)
+{
+	fmtp(out, "%s\\%s", a, b);
+}
+
+/* a whole file of the store (a list, VERSIONS), malloc'ed and NUL-ended; 0 when missing or memory */
+static char *load(const char *path, long *len)
+{
+	FSENT e;
+	char *t;
+	long r;
+	if (fs_stat(path, &e) < 0 || (e.attr & FA_DIR))
+		return 0;
+	if (!(t = malloc(e.size + 1)))
+		return 0;
+	r = e.size ? fs_read(path, 0, t, e.size) : 0;
+	if (r != e.size) {
+		free(t);
+		return 0;
+	}
+	t[r] = 0;
+	if (len)
+		*len = r;
+	return t;
+}
+
+/* a small file written whole, beside then in its place (no half-written list after a power cut) */
+static int save(const char *path, const char *data, long len)
+{
+	char tmp[LP];
+	long w;
+	snprintf(tmp, sizeof(tmp), "%s", path);
+	{
+		char *dot = strrchr(tmp, '.'), *bs = strrchr(tmp, '\\');
+		if (dot && dot > bs)
+			*dot = 0;
+		if (strlen(tmp) + 4 < sizeof(tmp))
+			strcat(tmp, ".$$$");
+	}
+	w = fs_write(tmp, 0, data, len);
+	if (w != len) {
+		fs_remove(tmp);
+		return -1;
+	}
+	return fs_replace(tmp, path);
+}
+
+static int append(const char *path, const char *data, long len)
+{
+	FSENT e;
+	long at = fs_stat(path, &e) < 0 ? 0 : e.size;
+	return fs_write(path, at, data, len) == len ? 0 : -1;
+}
+
+static int exists(const char *path)
+{
+	FSENT e;
+	return fs_stat(path, &e) == 0;
+}
+
+/* the folder a file needs, made where missing; the last one made remembered (a commit moves many files
+   into the same folders) */
+static char made[LP];
+
+static int mkdirs(const char *file)
+{
+	const char *bs = strrchr(file, '\\');
+	long n = bs ? bs - file : 0;
+	if (n && n < (long)sizeof(made) && !strncmp(made, file, n) && !made[n])
+		return 0;
+	if (fs_mkdirs(file) < 0)
+		return -1;
+	if (n < (long)sizeof(made)) {
+		memcpy(made, file, n);
+		made[n] = 0;
+	}
+	return 0;
+}
+
+/* a file moved: its folders made, whatever was at to removed first */
+static int move(const char *from, const char *to)
+{
+	if (mkdirs(to) < 0)
+		return -1;
+	fs_remove(to);
+	return fs_rename(from, to);
+}
+
+/* a folder and everything in it removed */
+typedef struct {
+	SBUF names;
+	long n;
+} RMLIST;
+
+static int rm_one(void *u, const FSENT *e)
+{
+	RMLIST *l = u;
+	sb_addc(&l->names, (e->attr & FA_DIR) ? 'd' : 'f');
+	sb_adds(&l->names, e->name);
+	sb_addc(&l->names, 0);
+	l->n++;
+	return 0;
+}
+
+static void rmtree(const char *dir)
+{
+	RMLIST l;
+	char p[LP];
+	const char *s;
+	long i;
+	sb_init(&l.names);
+	l.n = 0;
+	if (fs_list(dir, rm_one, &l) == 0)
+		for (s = l.names.s, i = 0; s && i < l.n; i++, s += strlen(s) + 1) {
+			cat(p, dir, s + 1);
+			if (*s == 'd')
+				rmtree(p);
+			else {
+				fs_setattr(p, 0);
+				fs_remove(p);
+			}
+			turn();
+		}
+	sb_free(&l.names);
+	fs_rmdir(dir);
+	made[0] = 0;
+}
+
+/* ---- the sets: EBACKUP.IDX ---- */
+
+/* the set's folder in r->dir; made (and named, 8.3 from the set's name) when make */
+static int set_dir(LREQ *r, const char *atari, const char *set, int make)
+{
+	char idx[LP], *t, *line, name[16];
+	long len = 0;
+	int tries;
+	if (!okname(atari) || !okname(set))
+		return -1;
+	cat(idx, r->root, "EBACKUP.IDX");
+	t = load(idx, &len);
+	for (line = t; line && *line;) {
+		char *nl = strchr(line, '\n'), *a, *s;
+		if (nl)
+			*nl = 0;
+		if ((a = strchr(line, '\t')) && (s = strchr(a + 1, '\t'))) {
+			*a++ = 0;
+			*s++ = 0;
+			if (!strcmp(a, atari) && !strcmp(s, set)) {
+				cat(r->dir, r->root, line);
+				free(t);
+				return 0;
+			}
+		}
+		line = nl ? nl + 1 : 0;
+	}
+	free(t);
+	if (!make)
+		return 1;
+	/* a new set: its name's letters and digits, 8 at most, made unique */
+	for (tries = 0; tries < 1000; tries++) {
+		long n = 0;
+		const char *c;
+		for (c = set; *c && n < 8; c++) {
+			char ch = *c;
+			if (ch >= 'a' && ch <= 'z')
+				ch = (char)(ch - 32);
+			if ((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')
+				name[n++] = ch;
+		}
+		name[n] = 0;
+		if (!n)
+			strcpy(name, "SET");
+		if (tries) {
+			char num[8];
+			long k = snprintf(num, sizeof(num), "%d", tries);
+			if (n + k > 8)
+				n = 8 - k;
+			name[n] = 0;
+			strcat(name, num);
+		}
+		cat(r->dir, r->root, name);
+		if (!fs_isdir(r->dir) && !exists(r->dir))
+			break;
+	}
+	{
+		char line2[LP], probe[LP];
+		long k = snprintf(line2, sizeof(line2), "%s\t%s\t%s\n", strrchr(r->dir, '\\') + 1, atari, set);
+		cat(probe, r->dir, "VERSIONS");
+		if (fs_mkdirs(probe) < 0 || append(idx, line2, k) < 0)
+			return -1;
+	}
+	return 0;
+}
+
+/* ---- versions ---- */
+
+static int versions(LREQ *r, LVER *v)
+{
+	char p[LP], *t, *line;
+	int n = 0;
+	cat(p, r->dir, "VERSIONS");
+	t = load(p, 0);
+	for (line = t; line && *line && n < MAXV;) {
+		char *nl = strchr(line, '\n');
+		if (nl)
+			*nl = 0;
+		{
+			char *t2 = line, *e2;
+			long k = 0;
+			v[n].num = strtol(t2, &e2, 10);
+			if (e2 != t2 && *e2 == '\t') {
+				for (t2 = e2 + 1; *t2 && *t2 != '\t' && k < (long)sizeof(v[n].name) - 1; t2++)
+					v[n].name[k++] = *t2;
+				v[n].name[k] = 0;
+				if (*t2 == '\t') {
+					v[n].files = strtol(t2 + 1, &e2, 10);
+					if (*e2 == '\t') {
+						v[n].bytes = strtol(e2 + 1, 0, 10);
+						if (v[n].num > 0 && k)
+							n++;
+					}
+				}
+			}
+		}
+		line = nl ? nl + 1 : 0;
+	}
+	free(t);
+	return n;
+}
+
+static int save_versions(LREQ *r, const LVER *v, int n)
+{
+	SBUF b;
+	char p[LP];
+	int i, ok;
+	sb_init(&b);
+	for (i = 0; i < n; i++)
+		sb_printf(&b, "%ld\t%s\t%ld\t%ld\n", v[i].num, v[i].name, v[i].files, v[i].bytes);
+	cat(p, r->dir, "VERSIONS");
+	ok = save(p, b.s ? b.s : "", b.len);
+	sb_free(&b);
+	return ok;
+}
+
+static void man_path(LREQ *r, long n, char *out)
+{
+	fmtp(out, "%s\\M\\%08ld.MAN", r->dir, n);
+}
+
+static void v_path(LREQ *r, long n, const char *rel, char *out)
+{
+	if (rel)
+		fmtp(out, "%s\\V\\%08ld\\%s", r->dir, n, rel);
+	else
+		fmtp(out, "%s\\V\\%08ld", r->dir, n);
+}
+
+static void sub_path(LREQ *r, const char *sub, const char *rel, char *out)
+{
+	fmtp(out, "%s\\%s\\%s", r->dir, sub, rel);
+}
+
+static int load_man(LREQ *r, long n, MANIFEST *m)
+{
+	char p[LP], *t;
+	long len = 0;
+	man_path(r, n, p);
+	memset(m, 0, sizeof(*m));
+	if (!(t = load(p, &len)))
+		return 0;
+	return man_parse(m, t, len);
+}
+
+/* the version named, or the newest (name 0): its index in v, -1 none */
+static int find_version(const LVER *v, int n, const char *name)
+{
+	int i;
+	if (!name || !*name)
+		return n - 1;
+	for (i = 0; i < n; i++)
+		if (!strcmp(v[i].name, name))
+			return i;
+	return -2;
+}
+
+/* ---- the answers ---- */
+
+typedef struct {
+	int status;
+	SBUF *body;
+	long max;
+} ANS;
+
+static int say(ANS *a, int status, const char *text)
+{
+	a->status = status;
+	sb_reset(a->body);
+	sb_adds(a->body, text);
+	return 1;
+}
+
+static int finish_commit(LREQ *r, long keep, ANS *a);
+
+/* GET manifest [v] */
+static int do_manifest(LREQ *r, ANS *a)
+{
+	LVER v[MAXV];
+	int n, i;
+	char p[LP], *t;
+	long len = 0;
+	if (set_dir(r, arg(r, "a"), arg(r, "s"), 0) != 0)
+		return arg(r, "v") ? say(a, 404, "no such version\n") : say(a, 200, "EBACKUP 1 - 0\n");
+	cat(p, r->dir, "COMMIT.NEW");
+	if (exists(p) && finish_commit(r, 0, a) != 200)		/* a commit cut short: the newest is that one */
+		return 1;
+	n = versions(r, v);
+	i = find_version(v, n, arg(r, "v"));
+	if (i == -1)
+		return say(a, 200, "EBACKUP 1 - 0\n");
+	if (i < 0)
+		return say(a, 404, "no such version\n");
+	man_path(r, v[i].num, p);
+	if (!(t = load(p, &len)))
+		return say(a, 500, "a version's list can't be read\n");
+	a->status = 200;
+	sb_reset(a->body);
+	sb_add(a->body, t, len);
+	free(t);
+	return 1;
+}
+
+static int do_versions(LREQ *r, ANS *a)
+{
+	LVER v[MAXV];
+	int n, i;
+	a->status = 200;
+	sb_reset(a->body);
+	if (set_dir(r, arg(r, "a"), arg(r, "s"), 0) != 0)
+		return 1;
+	n = versions(r, v);
+	for (i = n - 1; i >= 0; i--)
+		sb_printf(a->body, "%s\t%ld\t%ld\n", v[i].name, v[i].files, v[i].bytes);
+	return 1;
+}
+
+static int do_history(LREQ *r, ANS *a)
+{
+	LVER v[MAXV];
+	int n, i;
+	const char *p = arg(r, "p");
+	char rel[LP];
+	if (rel_of(p, rel, sizeof(rel)) < 0)
+		return say(a, 400, "a bad path\n");
+	a->status = 200;
+	sb_reset(a->body);
+	if (set_dir(r, arg(r, "a"), arg(r, "s"), 0) != 0)
+		return 1;
+	n = versions(r, v);
+	for (i = n - 1; i >= 0; i--) {
+		MANIFEST m;
+		MENT *e;
+		char pp[LP];
+		pp[0] = (char)(p[0] & ~0x20);
+		str_copy(pp + 1, p + 1, sizeof(pp) - 1);
+		if (!load_man(r, v[i].num, &m))
+			continue;
+		if ((e = man_find(&m, pp)))
+			sb_printf(a->body, "%s\t%ld\t%u\t%u\t%08lx\n", v[i].name, e->size, e->date, e->time, e->crc);
+		man_free(&m);
+		turn();
+	}
+	return 1;
+}
+
+/* every path any version holds and in how many, sorted by path: the versions' lists merged */
+static int do_counts(LREQ *r, ANS *a)
+{
+	LVER v[MAXV];
+	MANIFEST *m;
+	long *at;
+	int n, i, k = 0;
+	a->status = 200;
+	sb_reset(a->body);
+	if (set_dir(r, arg(r, "a"), arg(r, "s"), 0) != 0)
+		return 1;
+	n = versions(r, v);
+	if (!n)
+		return 1;
+	m = calloc(n, sizeof(MANIFEST));
+	at = calloc(n, sizeof(long));
+	if (!m || !at) {
+		free(m);
+		free(at);
+		return say(a, 500, "not enough memory\n");
+	}
+	for (i = 0; i < n; i++)
+		if (load_man(r, v[i].num, &m[k]))
+			k++;
+	for (;;) {
+		const char *least = 0;
+		int c = 0;
+		for (i = 0; i < k; i++)
+			if (at[i] < m[i].n && (!least || strcmp(m[i].e[at[i]].path, least) < 0))
+				least = m[i].e[at[i]].path;
+		if (!least)
+			break;
+		for (i = 0; i < k; i++)
+			if (at[i] < m[i].n && !strcmp(m[i].e[at[i]].path, least))
+				c++;
+		sb_printf(a->body, "%d\t%s\n", c, least);
+		{
+			const char *was = least;
+			for (i = 0; i < k; i++)
+				if (at[i] < m[i].n && m[i].e[at[i]].path != was && !strcmp(m[i].e[at[i]].path, was))
+					at[i]++;
+			for (i = 0; i < k; i++)
+				if (at[i] < m[i].n && m[i].e[at[i]].path == was)
+					at[i]++;
+		}
+		if (a->body->len > a->max)
+			break;
+		turn();
+	}
+	for (i = 0; i < k; i++)
+		man_free(&m[i]);
+	free(m);
+	free(at);
+	return 1;
+}
+
+/* where version i's copy of rel is: the first V\j from i on that has it, else LATEST */
+static void locate(LREQ *r, const LVER *v, int n, int i, const char *rel, char *out)
+{
+	int j;
+	for (j = i; j < n - 1; j++) {
+		v_path(r, v[j].num, rel, out);
+		if (exists(out))
+			return;
+	}
+	sub_path(r, "LATEST", rel, out);
+}
+
+static int do_file(LREQ *r, const HTTPREQ *q, ANS *a, HTTPRESP *rs)
+{
+	LVER v[MAXV];
+	int n, i;
+	char rel[LP], path[LP];
+	FSENT e;
+	long from = q->range_from, to = q->range_to, got;
+	if (rel_of(arg(r, "p"), rel, sizeof(rel)) < 0)
+		return say(a, 400, "a bad path\n");
+	if (set_dir(r, arg(r, "a"), arg(r, "s"), 0) != 0)
+		return say(a, 404, "no such set\n");
+	n = versions(r, v);
+	if ((i = find_version(v, n, arg(r, "v"))) < 0)
+		return say(a, 404, "no such version\n");
+	locate(r, v, n, i, rel, path);
+	if (fs_stat(path, &e) < 0)
+		return say(a, 404, "no such file\n");
+	if (!from && !to)
+		to = e.size - 1;
+	if (to < 0 || to >= e.size)
+		to = e.size - 1;
+	if (from > to && e.size)
+		return say(a, 416, "out of range\n");
+	sb_reset(a->body);
+	if (!sb_reserve(a->body, (e.size ? to - from + 1 : 0) + 1))
+		return say(a, 500, "not enough memory\n");
+	got = e.size ? fs_read(path, from, a->body->s, to - from + 1) : 0;
+	if (got != (e.size ? to - from + 1 : 0))
+		return say(a, 500, "the file can't be read\n");
+	a->body->len = got;
+	a->body->s[got] = 0;
+	a->status = (q->range_from || q->range_to) ? 206 : 200;
+	rs->ranged = a->status == 206;
+	rs->range_first = from;
+	rs->range_last = to;
+	rs->range_total = e.size;
+	return 1;
+}
+
+static int do_sets(LREQ *r, ANS *a)
+{
+	char idx[LP], *t, *line;
+	const char *atari = arg(r, "a");
+	a->status = 200;
+	sb_reset(a->body);
+	cat(idx, r->root, "EBACKUP.IDX");
+	t = load(idx, 0);
+	for (line = t; line && *line;) {
+		char *nl = strchr(line, '\n'), *at, *s;
+		if (nl)
+			*nl = 0;
+		if ((at = strchr(line, '\t')) && (s = strchr(at + 1, '\t'))) {
+			LVER v[MAXV];
+			int n;
+			*at++ = 0;
+			*s++ = 0;
+			if (atari && !strcmp(at, atari)) {
+				cat(r->dir, r->root, line);
+				if ((n = versions(r, v)) > 0)
+					sb_printf(a->body, "%s\t%d\t%s\t%ld\t%ld\n", s, n, v[n - 1].name, v[n - 1].files,
+						  v[n - 1].bytes);
+			}
+		}
+		line = nl ? nl + 1 : 0;
+	}
+	free(t);
+	return 1;
+}
+
+/* ---- a backup ---- */
+
+/* the running CRC of the file being put, so the last piece needs no reading back */
+static struct {
+	char path[LP];
+	long at;
+	unsigned long crc;
+} cur;
+
+static int do_begin(LREQ *r, ANS *a)
+{
+	char p[LP], *t;
+	long len = 0;
+	if (set_dir(r, arg(r, "a"), arg(r, "s"), 1) != 0)
+		return say(a, 500, "the folder can't be written\n");
+	cat(p, r->dir, "COMMIT.NEW");
+	if (exists(p) && finish_commit(r, 0, a) != 200)		/* a commit cut short: finished first */
+		return 1;
+	cat(p, r->dir, "NEW");
+	cat(p, p, "X");
+	if (fs_mkdirs(p) < 0)
+		return say(a, 500, "the folder can't be written\n");
+	cat(p, r->dir, "SAFE.NEW");
+	t = load(p, &len);
+	a->status = 200;
+	sb_reset(a->body);
+	sb_printf(a->body, "EBACKUP 1 partial %ld\n", 0L);
+	if (t)
+		sb_add(a->body, t, len);
+	free(t);
+	return 1;
+}
+
+static int do_put(LREQ *r, const HTTPREQ *q, ANS *a)
+{
+	char rel[LP], dest[LP], line[LP + 80];
+	long off = qnum(r, "off", -1), size = qnum(r, "size", -1), have = 0, w, blen = q->post_len;
+	FSENT e;
+	const char *crc = arg(r, "crc");
+	if (rel_of(arg(r, "p"), rel, sizeof(rel)) < 0 || off < 0 || size < 0)
+		return say(a, 400, "a bad request\n");
+	if (set_dir(r, arg(r, "a"), arg(r, "s"), 0) != 0)
+		return say(a, 409, "no backup begun\n");
+	if (off + blen > size)
+		return say(a, 400, "more than the file's size\n");
+	sub_path(r, "NEW", rel, dest);
+	if (fs_stat(dest, &e) == 0)
+		have = e.size;
+	if (off == 0 && have) {
+		fs_remove(dest);
+		have = 0;
+	}
+	if (off != have) {
+		char t[24];
+		snprintf(t, sizeof(t), "at %ld\n", have);
+		return say(a, 409, t);
+	}
+	if (mkdirs(dest) < 0)
+		return say(a, 500, "the folder can't be written\n");
+	w = fs_write(dest, off, blen ? q->post : "", blen);
+	if (w != blen) {
+		fs_remove(dest);
+		cur.path[0] = 0;
+		return say(a, w >= 0 ? 507 : 500, w >= 0 ? "the disk is full\n" : "the disk refused a write\n");
+	}
+	/* its CRC so far: carried on from the last piece, or read again (a backup gone on after a stop) */
+	if (off == 0 || strcmp(cur.path, dest) || cur.at != off) {
+		cur.crc = 0;
+		if (off) {
+			char buf[4096];
+			long at = 0, k;
+			while (at < off && (k = fs_read(dest, at, buf, off - at < 4096 ? off - at : 4096)) > 0) {
+				cur.crc = crc32_update(cur.crc, buf, k);
+				at += k;
+			}
+		}
+		str_copy(cur.path, dest, sizeof(cur.path));
+	}
+	cur.crc = crc32_update(cur.crc, q->post, blen);
+	cur.at = off + blen;
+	if (cur.at < size) {
+		char t[24];
+		snprintf(t, sizeof(t), "at %ld\n", cur.at);
+		return say(a, 200, t);
+	}
+	cur.path[0] = 0;
+	if (!crc || strtoul(crc, 0, 16) != cur.crc) {
+		char t[24];
+		fs_remove(dest);
+		snprintf(t, sizeof(t), "crc %08lx\n", cur.crc);
+		return say(a, crc ? 422 : 400, t);
+	}
+	fs_settime(dest, (unsigned short)qnum(r, "date", 0), (unsigned short)qnum(r, "time", 0));
+	{
+		long k = snprintf(line, sizeof(line), "%ld\t%ld\t%ld\t%ld\t%08lx\t%c%s\n", size, qnum(r, "date", 0),
+				  qnum(r, "time", 0), qnum(r, "attr", 0) & ~0x20, cur.crc, rel[0], arg(r, "p") + 1);
+		char p[LP];
+		cat(p, r->dir, "SAFE.NEW");
+		if (append(p, line, k) < 0)
+			return say(a, 507, "the disk is full\n");
+	}
+	return say(a, 200, "safe\n");
+}
+
+static int do_list(LREQ *r, const HTTPREQ *q, ANS *a)
+{
+	char p[LP];
+	long blen = q->post_len, w;
+	if (set_dir(r, arg(r, "a"), arg(r, "s"), 0) != 0)
+		return say(a, 409, "no backup begun\n");
+	cat(p, r->dir, "LIST.NEW");
+	if (qnum(r, "first", 0) == 1 || !exists(p))
+		w = fs_write(p, 0, blen ? q->post : "", blen);
+	else {
+		FSENT e;
+		fs_stat(p, &e);
+		w = fs_write(p, e.size, blen ? q->post : "", blen);
+	}
+	if (w != blen)
+		return say(a, 507, "the disk is full\n");
+	return say(a, 200, "ok\n");
+}
+
+typedef struct {
+	const char *path;
+	long size;
+	unsigned short date, time;
+	unsigned char attr;
+	unsigned long crc;
+} NENT;
+
+static int by_path(const void *x, const void *y)
+{
+	return strcmp(((const NENT *)x)->path, ((const NENT *)y)->path);
+}
+
+/* a version's name: the clock's, after the newest */
+static void new_name(const LVER *v, int n, char *out)
+{
+	PFTIME t;
+	pf_now(&t);
+	snprintf(out, 24, "%04u-%02u-%02u_%02u%02u%02u", (unsigned)t.year % 10000u, (unsigned)t.mon % 100u,
+		 (unsigned)t.day % 100u, (unsigned)t.hour % 100u, (unsigned)t.min % 100u, (unsigned)t.sec % 100u);
+	if (n && strcmp(out, v[n - 1].name) <= 0) {
+		int k = 1;
+		char base[24];
+		str_copy(base, v[n - 1].name, 18);
+		if (strlen(v[n - 1].name) > 17)
+			k = atoi(v[n - 1].name + 18) + 1;
+		snprintf(out, 24, "%.17s-%03u", base, (unsigned)(k > 999 ? 999 : k));
+	}
+}
+
+/* the new version's files moved into place: each one sent goes to LATEST, the copy it replaces (and each
+   file gone from the Atari) to V\N, the version before. Done again after a power cut, it does what is
+   left: a file already moved is found where it went */
+/* the tests' power cut: apply stops after this many files moved (0: never) */
+int lg_test_cut;
+static int cut;
+
+static void apply(LREQ *r, MANIFEST *nm, MANIFEST *om, long prev, MANIFEST *safe)
+{
+	char rel[LP], src[LP], lat[LP], old[LP];
+	long i;
+	for (i = 0; i < nm->n; i++) {
+		MENT *e = &nm->e[i], *s;
+		if (safe && (!(s = man_find(safe, e->path)) || s->size != e->size || s->date != e->date ||
+			     s->time != e->time))
+			continue;
+		if (rel_of(e->path, rel, sizeof(rel)) < 0)
+			continue;
+		sub_path(r, "NEW", rel, src);
+		if (!exists(src))
+			continue;
+		sub_path(r, "LATEST", rel, lat);
+		if (om && man_find(om, e->path) && prev) {
+			v_path(r, prev, rel, old);
+			if (!exists(old))
+				move(lat, old);
+		}
+		fs_setattr(lat, 0);
+		fs_remove(lat);
+		move(src, lat);
+		turn();
+		if (lg_test_cut && !--lg_test_cut) {
+			cut = 1;
+			return;
+		}
+	}
+	for (i = 0; om && i < om->n; i++) {
+		MENT *e = &om->e[i];
+		if (man_find(nm, e->path) || rel_of(e->path, rel, sizeof(rel)) < 0)
+			continue;
+		sub_path(r, "LATEST", rel, lat);
+		if (!exists(lat))
+			continue;
+		v_path(r, prev, rel, old);
+		if (exists(old)) {
+			fs_setattr(lat, 0);
+			fs_remove(lat);
+		} else
+			move(lat, old);
+		turn();
+	}
+}
+
+/* COMMIT.NEW made the newest version: its files moved, its list in M, VERSIONS, the backup's leftovers
+   gone, the oldest versions beyond keep (0: as they are) removed */
+static int finish_commit(LREQ *r, long keep, ANS *a)
+{
+	char jp[LP], mp[LP], p[LP];
+	LVER v[MAXV];
+	MANIFEST nm, om, safe;
+	int n, have_old = 0, recorded;
+	long len = 0, prev, files = 0, bytes = 0, i;
+	char *t;
+	cat(jp, r->dir, "COMMIT.NEW");
+	if (!(t = load(jp, &len)) || !man_parse(&nm, t, len))
+		return say(a, 500, "the new version's list can't be read\n"), 500;
+	n = versions(r, v);
+	recorded = n && !strcmp(v[n - 1].name, nm.version);
+	prev = recorded ? (n > 1 ? v[n - 2].num : 0) : (n ? v[n - 1].num : 0);
+	for (i = 0; i < nm.n; i++) {
+		files++;
+		bytes += nm.e[i].size;
+	}
+	if (!recorded) {
+		memset(&om, 0, sizeof(om));
+		memset(&safe, 0, sizeof(safe));
+		if (prev)
+			have_old = load_man(r, prev, &om);
+		{
+			/* SAFE.NEW, when this is the commit itself (not one finished after a power cut): no look at
+			   each file to see whether it was sent */
+			char *st;
+			long sl = 0;
+			cat(p, r->dir, "SAFE.NEW");
+			if (keep && (st = load(p, &sl))) {
+				SBUF b;
+				sb_init(&b);
+				sb_adds(&b, "EBACKUP 1 partial 0\n");
+				sb_add(&b, st, sl);
+				free(st);
+				sl = b.len;
+				if (!man_parse(&safe, sb_steal(&b), sl))
+					memset(&safe, 0, sizeof(safe));
+				sb_free(&b);
+			}
+		}
+		cut = 0;
+		apply(r, &nm, have_old ? &om : 0, prev, keep ? &safe : 0);
+		man_free(&om);
+		man_free(&safe);
+		if (cut) {
+			man_free(&nm);
+			return say(a, 500, "cut short\n"), 500;
+		}
+		if (n >= MAXV)
+			n = MAXV - 1;
+		v[n].num = n ? v[n - 1].num + 1 : 1;
+		str_copy(v[n].name, nm.version, sizeof(v[n].name));
+		v[n].files = files;
+		v[n].bytes = bytes;
+		n++;
+		if (save_versions(r, v, n) < 0) {
+			man_free(&nm);
+			return say(a, 507, "the disk is full\n"), 507;
+		}
+	}
+	man_path(r, v[n - 1].num, mp);
+	mkdirs(mp);
+	fs_replace(jp, mp);
+	cat(p, r->dir, "SAFE.NEW");
+	fs_remove(p);
+	cat(p, r->dir, "LIST.NEW");
+	fs_remove(p);
+	cat(p, r->dir, "NEW");
+	rmtree(p);
+	/* the oldest beyond keep: VERSIONS first, then their files (a cut here leaves only files no list names) */
+	if (keep > 0 && n > keep) {
+		int gone = n - (int)keep, k;
+		LVER old[MAXV];
+		memcpy(old, v, gone * sizeof(LVER));
+		memmove(v, v + gone, (n - gone) * sizeof(LVER));
+		if (save_versions(r, v, n - gone) == 0)
+			for (k = 0; k < gone; k++) {
+				v_path(r, old[k].num, 0, p);
+				rmtree(p);
+				man_path(r, old[k].num, p);
+				fs_remove(p);
+			}
+		n -= gone;
+	}
+	a->status = 200;
+	sb_reset(a->body);
+	sb_printf(a->body, "%s\t%ld\t%ld\n", nm.version, files, bytes);
+	man_free(&nm);
+	return 200;
+}
+
+static int do_commit(LREQ *r, ANS *a)
+{
+	char p[LP], *lt, *st, *line;
+	long keep = qnum(r, "keep", 0), ll = 0, sl = 0, nn = 0, cap = 0, i;
+	LVER v[MAXV];
+	int n;
+	MANIFEST before, safe;
+	NENT *ne = 0;
+	SBUF miss, out;
+	if (keep < 1 || keep > 99)
+		return say(a, 400, "keep out of range\n");
+	if (set_dir(r, arg(r, "a"), arg(r, "s"), 0) != 0)
+		return say(a, 409, "no backup begun\n");
+	cat(p, r->dir, "LIST.NEW");
+	if (!(lt = load(p, &ll)))
+		lt = str_ndup("", 0);
+	n = versions(r, v);
+	memset(&before, 0, sizeof(before));
+	memset(&safe, 0, sizeof(safe));
+	if (n)
+		load_man(r, v[n - 1].num, &before);
+	cat(p, r->dir, "SAFE.NEW");
+	if ((st = load(p, &sl))) {
+		SBUF b;
+		sb_init(&b);
+		sb_adds(&b, "EBACKUP 1 partial 0\n");
+		sb_add(&b, st, sl);
+		free(st);
+		sl = b.len;
+		if (!man_parse(&safe, sb_steal(&b), sl))
+			memset(&safe, 0, sizeof(safe));
+		sb_free(&b);
+	}
+	sb_init(&miss);
+	sb_init(&out);
+	/* each file on the Atari now: sent in this backup, or as it was in the version before */
+	for (line = lt; line && *line;) {
+		char *nl = strchr(line, '\n'), *f[5], *c = line;
+		int k;
+		NENT x;
+		MENT *m;
+		if (nl)
+			*nl = 0;
+		for (k = 0; k < 4 && c; k++) {
+			f[k] = c;
+			if ((c = strchr(c, '\t')))
+				*c++ = 0;
+		}
+		line = nl ? nl + 1 : 0;
+		if (k < 4 || !c || !*c)
+			continue;
+		x.path = c;
+		x.size = atol(f[0]);
+		x.date = (unsigned short)atol(f[1]);
+		x.time = (unsigned short)atol(f[2]);
+		x.attr = (unsigned char)(atol(f[3]) & ~0x20);
+		if ((m = man_find(&safe, c)) && m->size == x.size && m->date == x.date && m->time == x.time)
+			x.crc = m->crc;
+		else if ((m = man_find(&before, c)) && m->size == x.size && m->date == x.date && m->time == x.time)
+			x.crc = m->crc;
+		else {
+			sb_adds(&miss, c);
+			sb_addc(&miss, '\n');
+			continue;
+		}
+		if (nn == cap) {
+			NENT *g = realloc(ne, (cap = cap ? cap * 2 : 256) * sizeof(NENT));
+			if (!g) {
+				free(ne);
+				ne = 0;
+				break;
+			}
+			ne = g;
+		}
+		ne[nn++] = x;
+	}
+	if (miss.len) {
+		long count = 0;
+		for (i = 0; i < miss.len; i++)
+			count += miss.s[i] == '\n';
+		a->status = 409;
+		sb_reset(a->body);
+		sb_printf(a->body, "missing %ld\n", count);
+		sb_add(a->body, miss.s, miss.len);
+		goto done;
+	}
+	if (cap && !ne) {
+		say(a, 500, "not enough memory\n");
+		goto done;
+	}
+	qsort(ne, nn, sizeof(NENT), by_path);
+	{
+		char name[24];
+		new_name(v, n, name);
+		sb_printf(&out, "EBACKUP 1 %s %ld\n", name, nn);
+	}
+	for (i = 0; i < nn; i++)
+		sb_printf(&out, "%ld\t%u\t%u\t%u\t%08lx\t%s\n", ne[i].size, ne[i].date, ne[i].time, ne[i].attr, ne[i].crc,
+			  ne[i].path);
+	/* the journal first: from here a cut is finished at the next begin */
+	cat(p, r->dir, "COMMIT.NEW");
+	if (save(p, out.s, out.len) < 0) {
+		say(a, 507, "the disk is full\n");
+		goto done;
+	}
+	man_free(&before);
+	man_free(&safe);
+	free(ne);
+	ne = 0;
+	free(lt);
+	lt = 0;
+	finish_commit(r, keep, a);
+done:
+	sb_free(&miss);
+	sb_free(&out);
+	man_free(&before);
+	man_free(&safe);
+	free(ne);
+	free(lt);
+	return 1;
+}
+
+static int do_abort(LREQ *r, ANS *a)
+{
+	char p[LP];
+	if (set_dir(r, arg(r, "a"), arg(r, "s"), 0) == 0) {
+		cat(p, r->dir, "NEW");
+		rmtree(p);
+		cat(p, r->dir, "SAFE.NEW");
+		fs_remove(p);
+		cat(p, r->dir, "LIST.NEW");
+		fs_remove(p);
+	}
+	return say(a, 200, "ok\n");
+}
+
+int lg_request(const HTTPREQ *q, SBUF *body, long max, HTTPRESP *rs, char *err, int errlen)
+{
+	static LREQ r;
+	ANS a;
+	memset(rs, 0, sizeof(*rs));
+	rs->rate_left = rs->range_first = rs->range_last = rs->range_total = -1;
+	if (parse(&r, q->url) < 0) {
+		str_copy(err, "not a folder", errlen);
+		return 0;
+	}
+	/* the folder chosen must be there: a drive gone, a card out */
+	made[0] = 0;
+	if (!fs_isdir(r.root)) {
+		snprintf(err, errlen, "%s\\ can't be reached", r.root);
+		return 0;
+	}
+	turn_at = pf_ms();
+	a.body = body;
+	a.max = max;
+	a.status = 404;
+	if (!strcmp(r.verb, "") || !strcmp(r.verb, "/"))
+		say(&a, 200, "backupgate local\n");
+	else if (!strcmp(r.verb, "manifest"))
+		do_manifest(&r, &a);
+	else if (!strcmp(r.verb, "versions"))
+		do_versions(&r, &a);
+	else if (!strcmp(r.verb, "history"))
+		do_history(&r, &a);
+	else if (!strcmp(r.verb, "counts"))
+		do_counts(&r, &a);
+	else if (!strcmp(r.verb, "file"))
+		do_file(&r, q, &a, rs);
+	else if (!strcmp(r.verb, "sets"))
+		do_sets(&r, &a);
+	else if (!strcmp(r.verb, "begin"))
+		do_begin(&r, &a);
+	else if (!strcmp(r.verb, "put"))
+		do_put(&r, q, &a);
+	else if (!strcmp(r.verb, "list"))
+		do_list(&r, q, &a);
+	else if (!strcmp(r.verb, "commit"))
+		do_commit(&r, &a);
+	else if (!strcmp(r.verb, "abort"))
+		do_abort(&r, &a);
+	else
+		say(&a, 404, "no such request\n");
+	rs->status = a.status;
+	return 1;
+}
+
+int gate_request(const HTTPREQ *q, SBUF *body, long max, HTTPRESP *rs, char *err, int errlen)
+{
+	if (lg_is_local(q->url))
+		return lg_request(q, body, max, rs, err, errlen);
+	return http_request(q, body, max, rs, err, errlen);
+}

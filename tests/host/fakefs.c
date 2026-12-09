@@ -213,3 +213,41 @@ int fs_setattr(const char *path, unsigned char attr)
 	f->attr = attr & (FA_RDONLY | FA_HIDDEN | FA_SYSTEM);
 	return 0;
 }
+
+int fs_rename(const char *from, const char *to)
+{
+	FAKEFILE *f = fake_find(from);
+	if (!f || fake_find(to))
+		return -36;
+	strncpy(f->path, to, sizeof(f->path) - 1);
+	f->path[sizeof(f->path) - 1] = 0;
+	return 0;
+}
+
+int fs_rmdir(const char *dir)
+{
+	FAKEFILE *f = fake_find(dir);
+	size_t n = strlen(dir);
+	int i;
+	if (!f || !(f->attr & FA_DIR))
+		return -34;
+	for (i = 0; i < fake_n; i++)
+		if (!strncmp(fake_fs[i].path, dir, n) && fake_fs[i].path[n] == '\\')
+			return -36;		/* not empty */
+	return fs_remove(dir);
+}
+
+int fs_isdir(const char *path)
+{
+	FAKEFILE *f;
+	size_t n = strlen(path);
+	int i;
+	if (n == 2 || (n == 3 && path[2] == '\\')) {	/* a drive: there when something is on it */
+		for (i = 0; i < fake_n; i++)
+			if (!strncmp(fake_fs[i].path, path, 2))
+				return 1;
+		return 0;
+	}
+	f = fake_find(path);
+	return f && (f->attr & FA_DIR);
+}
