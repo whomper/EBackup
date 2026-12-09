@@ -15,12 +15,15 @@ never backed up (so due at once), NATFEATS=1 for its console lines ("EBACKUPACC 
      (it keeps the sets' times while it runs) and the accessory stands aside (twin.c); ^Q, and a minute on
      the accessory backs nothing up (it read the program's LAST= again).
   5. On a 1 MB ST (ST-1) the accessory takes nothing and backs nothing up (guidelines 2.1).
+  6. The second boot (the gate's row 6): the first boot's disk again, the set due and a file changed: the
+     accessory takes the memory it measured (ACCMEMKB=) and backs up the one file.
 A shot after each step in WORK/MACHINE/shots; no CRASH.LOG.
 
-    acc_test.py WORK [MACHINE]          (ST:mono by default)
+    acc_test.py WORK [MACHINE] [--nvdi]   (ST:mono by default; the gate: ST-2:mono, Falcon:16 --nvdi)
 """
 import os
 import re
+import shutil
 import sys
 import time
 
@@ -64,10 +67,44 @@ def jobs(r):
     return [l for l in r.console().splitlines() if l.startswith("EBACKUPACC job ")]
 
 
+def second_boot(work, machine, nvdi, first):
+    """the gate's row 6: booted again from the first boot's disk (its EBACKUP.INF with the ACCMEMKB= the accessory
+    measured, the backup it made), the set due again and one file changed: the accessory takes the memory it
+    measured and backs up the one file"""
+    inf = [n for n in os.listdir(first) if n.upper() == "EBACKUP.INF"]
+    text = open(os.path.join(first, inf[0]), "rb").read().decode("latin-1") if inf else ""
+    m = re.search(r"ACCMEMKB=(\d+)", text)
+    check(m is not None, "first boot: the accessory wrote the memory it measured (%s)" % (m and m.group(0)))
+    r = speed.Rig(os.path.join(work, machine.replace(":", "-") + "-again"), machine, nvdi=nvdi, display=":94")
+    try:
+        r.put(os.path.join(ROOT, "binary", "ebackup.acc"))
+        for d in ("DOCS", "BACKUP"):
+            shutil.copytree(os.path.join(first, d), os.path.join(r.hd, d))
+        with open(os.path.join(r.hd, "DOCS", "F03.TXT"), "ab") as f:
+            f.write(b"changed\r\n")
+        r.write("EBACKUP.INF", re.sub(r"LAST=[^\r\n]*", "LAST=2026-01-01 00:00", text).replace("\r\n", "\n"))
+        r.start(boot=180)
+        end = time.time() + 300
+        while time.time() < end and not jobs(r):
+            time.sleep(3)
+        got = jobs(r)
+        r.shot("5-second-boot")
+        check(bool(got) and " r=0 " in got[0] and " sent=1 " in got[0],
+              "%s, second boot: the accessory backed up the one changed file (%s)"
+              % (r.describe(), got[0] if got else "none"))
+        bad = crashed(r)
+        check(not bad, "second boot: no crash (%s)" % (bad or "none"))
+    finally:
+        r.stop()
+        r.m.stop()
+
+
 def main():
-    work = os.path.abspath(sys.argv[1])
-    machine = sys.argv[2] if len(sys.argv) > 2 else "ST:mono"
-    r = speed.Rig(os.path.join(work, machine.replace(":", "-")), machine, display=":94")
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    work = os.path.abspath(args[0])
+    machine = args[1] if len(args) > 1 else "ST:mono"
+    nvdi = "--nvdi" in sys.argv
+    r = speed.Rig(os.path.join(work, machine.replace(":", "-")), machine, nvdi=nvdi, display=":94")
     try:
         world(r)
         r.start(boot=180)
@@ -86,6 +123,9 @@ def main():
         name = [n for n in os.listdir(r.hd) if n.upper() == "EBACKUP.INF"]
         inf = open(os.path.join(r.hd, name[0]), "rb").read().decode("latin-1") if name else ""
         check(re.search(r"LAST=\d{4}-\d\d-\d\d \d\d:\d\d", inf) is not None, "EBACKUP.INF has the set's LAST=")
+        # its notes whole: the accessory's stack once ran into its own words during a commit (9 Dec 2026)
+        check("; Most of these are set in Options > Settings; see EBACKUP.HYP (Help).\r\n" in inf and
+              "ATARI=Rig" in inf, "EBACKUP.INF written whole")
         time.sleep(120)
         check(len(jobs(r)) == 1, "not again within the hour (%d backups)" % len(jobs(r)))
         # the Desk menu: its first entry under "Desk" after the line
@@ -101,8 +141,9 @@ def main():
     finally:
         r.stop()
         r.m.stop()
+    second_boot(work, machine, nvdi, r.hd)
     # the program running: it keeps the times, the accessory stands aside
-    r = speed.Rig(os.path.join(work, machine.replace(":", "-") + "-prg"), machine, display=":94")
+    r = speed.Rig(os.path.join(work, machine.replace(":", "-") + "-prg"), machine, nvdi=nvdi, display=":94")
     try:
         world(r)
         r.put(os.path.join(ROOT, "binary", "ebackup.prg"), "EBACKUP")

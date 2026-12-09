@@ -37,6 +37,28 @@ typedef struct {
 	char name[24];
 } LVER;
 
+/* a set's list of versions, 7 KB: on the heap for a request, not on the stack (the accessory's stack is 16 KB, and
+   a commit held three of them: they ran into its program's own words, 9 Dec 2026). One a role, taken when
+   first needed and given back at the request's end (lg_request) */
+enum { VL_REQ, VL_COMMIT, VL_OLD, VL_N };
+static LVER *vl[VL_N];
+
+static LVER *vl_take(int k)
+{
+	if (!vl[k])
+		vl[k] = malloc(MAXV * sizeof(LVER));
+	return vl[k];
+}
+
+static void vl_free(void)
+{
+	int k;
+	for (k = 0; k < VL_N; k++) {
+		free(vl[k]);
+		vl[k] = 0;
+	}
+}
+
 /* ---- small helpers ---- */
 
 static unsigned long turn_at;
@@ -565,10 +587,12 @@ static int finish_commit(LREQ *r, long keep, ANS *a);
 /* GET manifest [v] */
 static int do_manifest(LREQ *r, ANS *a)
 {
-	LVER v[MAXV];
+	LVER *v = vl_take(VL_REQ);
 	int n, i;
 	char p[LP], *t;
 	long len = 0;
+	if (!v)
+		return say(a, 500, "not enough memory\n");
 	if (set_dir(r, arg(r, "a"), arg(r, "s"), 0) != 0)
 		return arg(r, "v") ? say(a, 404, "no such version\n") : say(a, 200, "EBACKUP 1 - 0\n");
 	cat(p, r->dir, "COMMIT.NEW");
@@ -594,8 +618,10 @@ static int do_manifest(LREQ *r, ANS *a)
 
 static int do_versions(LREQ *r, ANS *a)
 {
-	LVER v[MAXV];
+	LVER *v = vl_take(VL_REQ);
 	int n, i;
+	if (!v)
+		return say(a, 500, "not enough memory\n");
 	a->status = 200;
 	sb_reset(a->body);
 	if (set_dir(r, arg(r, "a"), arg(r, "s"), 0) != 0)
@@ -608,10 +634,12 @@ static int do_versions(LREQ *r, ANS *a)
 
 static int do_history(LREQ *r, ANS *a)
 {
-	LVER v[MAXV];
+	LVER *v = vl_take(VL_REQ);
 	int n, i;
 	const char *p = arg(r, "p");
 	char rel[LP];
+	if (!v)
+		return say(a, 500, "not enough memory\n");
 	if (rel_of(p, rel, sizeof(rel)) < 0)
 		return say(a, 400, "a bad path\n");
 	a->status = 200;
@@ -638,10 +666,12 @@ static int do_history(LREQ *r, ANS *a)
 /* every path any version holds and in how many, sorted by path: the versions' lists merged */
 static int do_counts(LREQ *r, ANS *a)
 {
-	LVER v[MAXV];
+	LVER *v = vl_take(VL_REQ);
 	MANIFEST *m;
 	long *at;
 	int n, i, k = 0;
+	if (!v)
+		return say(a, 500, "not enough memory\n");
 	a->status = 200;
 	sb_reset(a->body);
 	if (set_dir(r, arg(r, "a"), arg(r, "s"), 0) != 0)
@@ -705,11 +735,13 @@ static void locate(LREQ *r, const LVER *v, int n, int i, const char *rel, char *
 
 static int do_file(LREQ *r, const HTTPREQ *q, ANS *a, HTTPRESP *rs)
 {
-	LVER v[MAXV];
+	LVER *v = vl_take(VL_REQ);
 	int n, i;
 	char rel[LP], path[LP];
 	FSENT e;
 	long from = q->range_from, to = q->range_to, got;
+	if (!v)
+		return say(a, 500, "not enough memory\n");
 	if (rel_of(arg(r, "p"), rel, sizeof(rel)) < 0)
 		return say(a, 400, "a bad path\n");
 	if (set_dir(r, arg(r, "a"), arg(r, "s"), 0) != 0)
@@ -755,8 +787,10 @@ static int do_sets(LREQ *r, ANS *a)
 		if (nl)
 			*nl = 0;
 		if ((at = strchr(line, '\t')) && (s = strchr(at + 1, '\t'))) {
-			LVER v[MAXV];
+			LVER *v = vl_take(VL_REQ);
 			int n;
+			if (!v)
+				break;
 			*at++ = 0;
 			*s++ = 0;
 			if (atari && !strcmp(at, atari)) {
@@ -1044,11 +1078,13 @@ static void apply(LREQ *r, MANIFEST *nm, MANIFEST *om, long prev, MANIFEST *safe
 static int finish_commit(LREQ *r, long keep, ANS *a)
 {
 	char jp[LP], mp[LP], p[LP];
-	LVER v[MAXV];
+	LVER *v = vl_take(VL_COMMIT);
 	MANIFEST nm, om, safe;
 	int n, have_old = 0, recorded;
 	long len = 0, prev, files = 0, bytes = 0, i;
 	char *t;
+	if (!v)
+		return say(a, 500, "not enough memory\n"), 500;
 	cat(jp, r->dir, "COMMIT.NEW");
 	if (!(t = load(jp, &len)) || !man_parse(&nm, t, len))
 		return say(a, 500, "the new version's list can't be read\n"), 500;
@@ -1116,7 +1152,9 @@ static int finish_commit(LREQ *r, long keep, ANS *a)
 	/* the oldest beyond keep: VERSIONS first, then their files (a cut here leaves only files no list names) */
 	if (keep > 0 && n > keep) {
 		int gone = n - (int)keep, k;
-		LVER old[MAXV];
+		LVER *old = vl_take(VL_OLD);
+		if (!old)
+			return say(a, 500, "not enough memory\n"), 500;
 		memcpy(old, v, gone * sizeof(LVER));
 		memmove(v, v + gone, (n - gone) * sizeof(LVER));
 		if (save_versions(r, v, n - gone) == 0)
@@ -1139,11 +1177,13 @@ static int do_commit(LREQ *r, ANS *a)
 {
 	char p[LP], *lt, *st, *line;
 	long keep = qnum(r, "keep", 0), ll = 0, sl = 0, nn = 0, cap = 0, i;
-	LVER v[MAXV];
+	LVER *v = vl_take(VL_REQ);
 	int n;
 	MANIFEST before, safe;
 	NENT *ne = 0;
 	SBUF miss, out;
+	if (!v)
+		return say(a, 500, "not enough memory\n");
 	if (keep < 1 || keep > 99)
 		return say(a, 400, "keep out of range\n");
 	if (flush_safe() < 0)
@@ -1331,6 +1371,7 @@ int lg_request(const HTTPREQ *q, SBUF *body, long max, HTTPRESP *rs, char *err, 
 		do_abort(&r, &a);
 	else
 		say(&a, 404, "no such request\n");
+	vl_free();
 	rs->status = a.status;
 	man_turn = 0;
 	return 1;
