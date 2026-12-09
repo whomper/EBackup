@@ -32,7 +32,8 @@ CFLAGS  += -ffunction-sections -fdata-sections $(APPCF)
 # common's dialogs drawn by the CPU on an ST (a program, never an accessory),
 # one click asked of the AES (click.c), and the file dialog's folder mode
 # (Add folder..., To a folder...): as EFTP's and EConvert's
-CFLAGS  += -DDLG_CPU -DDLG_CLICK -DFP_FOLDERS
+# (the accessory's build leaves them out: APPCF= there, as EMail check's)
+APPCF   ?= -DDLG_CPU -DDLG_CLICK -DFP_FOLDERS
 LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/atari/link.ld \
            -Wl,--build-id=none -Wl,-z,noexecstack -Wl,--no-warn-rwx-segments -Wl,--gc-sections
 
@@ -49,7 +50,25 @@ OBJDIR  := build
 OBJS    := $(OBJDIR)/crt0.o $(OBJDIR)/sting_s.o $(OBJDIR)/crash_s.o $(OBJDIR)/nf.o $(addprefix $(OBJDIR)/,$(addsuffix .o,$(CORE) $(ATARI) $(UI)))
 HDRS    := $(wildcard src/*.h atari/*.h ui/*.h common/src/*.h common/atari/*.h common/atari/include/*.h common/ui/*.h)
 
-all: binary/ebackup.prg binary/firebee/ebackup.prg
+all: binary/ebackup.prg binary/ebackup.acc binary/firebee/ebackup.prg
+
+# EBACKUP.ACC, "E-Backup" (ui/ebackacc.c, phase 2): the accessory that runs the schedule. The backup engine
+# with EMail check's frame (its own few drawing calls for the shared About box and dialogs), its own objects
+# (build/acc) without the program's dialog flags, each function in a section of its own so the linker leaves
+# out what it never calls; a stack of 16 KB
+ACCDIR  := build/acc
+ACCOBJ  := sting_s nf manifest scan store xfer localgate sched crc32 http conn inflate tls_none util dirlist futil \
+           libc tos gem fs_tos dirread plat_tos net_tos sting bigbuf \
+           ebackacc notify aboutline aboutbox av alert dialog dlgbuild accmem bgwork twin busy field clip clipedit \
+           text click cpucheck crash crash_s bidi
+binary/ebackup.acc: FORCE | binary
+	$(MAKE) --no-print-directory OBJDIR=$(ACCDIR) APPCF= $(ACCDIR)/ebackacc.elf
+	PRGFLAGS=7 python3 common/tools/elf2tos.py $(ACCDIR)/ebackacc.elf $@
+$(OBJDIR)/ebackacc.elf: $(OBJDIR)/crt0acc.o $(addprefix $(OBJDIR)/,$(addsuffix .o,$(ACCOBJ))) $(OBJDIR)/version.o \
+		common/atari/link.ld
+	$(CC) $(LDFLAGS) -o $@ $(OBJDIR)/crt0acc.o $(addprefix $(OBJDIR)/,$(addsuffix .o,$(ACCOBJ))) $(OBJDIR)/version.o -lgcc
+$(OBJDIR)/crt0acc.o: common/atari/crt0.S | $(OBJDIR)
+	$(CC) -m68000 -DSTACK_SIZE=16384 -c -o $@ $<
 
 # EBackup's icon for the desktop: icons/, ui/icon*.h and docs/icon*.png from common/icons/EBACKUP.txt (the family's,
 # guideline 5.5; drawn in AERA-Atari, decided 8 Dec 2026), committed; a release carries icons/

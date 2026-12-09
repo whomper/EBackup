@@ -585,6 +585,15 @@ int app_main(void)
 	/* EBACKUP.INF in the boot drive's root, where phase 2's accessory finds it (6.1) */
 	snprintf(inf, sizeof(inf), "%c:\\ebackup.inf", 'A' + boot_drive());
 	store_init(inf, machine_name());
+	{
+		/* where the accessory's Open EBackup finds the program (phase 2) */
+		char me[160];
+		path_join(me, sizeof(me), prog_dir, "EBACKUP.PRG");
+		if (strcmp(opt.program, me)) {
+			str_copy(opt.program, me, sizeof(opt.program));
+			store_save();
+		}
+	}
 	nf_on = opt.natfeats;
 	dlg_title = "EBackup";
 	dlg_redraw_hook = win_redraw_msg;

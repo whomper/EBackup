@@ -150,6 +150,12 @@ static void set_opt(const char *k, const char *v)
 		long n = strtol(v, (char **)&v, 10);
 		opt.gateport = (unsigned short)(n >= 1 && n <= 65535 && !*v ? n : 8980);
 	}
+	else if (!strcmp(k, "program"))
+		str_copy(opt.program, v, sizeof(opt.program));
+	else if (!strcmp(k, "accmemkb"))
+		opt.accmemkb = inum(v, 0, 16000, 0);
+	else if (!strcmp(k, "accheapkb"))
+		opt.accheapkb = inum(v, 0, 16000, 0);
 	else if (!strcmp(k, "log"))
 		opt.log = inum(v, 0, 1, 0);
 	else if (!strcmp(k, "natfeats"))
@@ -284,6 +290,13 @@ static void build(SBUF *b)
 	if (opt.natfeats)
 		put_fmt(b, "1 = the emulator's console (NatFeats), for EBackup's test rigs only", "NATFEATS", "%d",
 			opt.natfeats);
+	put_str(b, "EBACKUP.PRG, where the accessory's Open EBackup finds it (written by EBackup)", "PROGRAM", opt.program);
+	if (opt.accmemkb)
+		put_fmt(b, "the accessory's memory, KB, as it last measured it (delete the line to start again)", "ACCMEMKB",
+			"%d", opt.accmemkb);
+	if (opt.accheapkb)
+		put_fmt(b, "the accessory's memory, KB, to take at boot in place of what it measured", "ACCHEAPKB", "%d",
+			opt.accheapkb);
 	put_fmt(b, "the window: x,y,width,height in pixels; 0,0,0,0 = let EBackup place it", "WINDOW",
 		"%d,%d,%d,%d", opt.main_x, opt.main_y, opt.main_w, opt.main_h);
 	put_fmt(b, "the sets pane's width, in pixels", "PANES", "%d", opt.pane_w);
@@ -340,6 +353,9 @@ static void settings_sum(unsigned long *sum, long *len)
 	sum_str(opt.gate);
 	SUM(opt.gateport);
 	SUM(opt.log);
+	sum_str(opt.program);
+	SUM(opt.accmemkb);
+	SUM(opt.accheapkb);
 	SUM(opt.natfeats);
 	SUM(opt.main_x);
 	SUM(opt.main_y);

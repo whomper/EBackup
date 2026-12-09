@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 AERA | Erez Yaary
+"""EBACKUP.ACC, "E-Backup": the schedule run by the accessory (phase 2), on its own.
+
+EBACKUP.ACC in C:\\ with a set backed up to a folder on the drive (C:\\BACKUP, so no network), every 1 hour,
+never backed up (so due at once), NATFEATS=1 for its console lines ("EBACKUPACC ...").
+
+  1. Booted to the desktop, nothing touched: a minute after boot (the family's quiet start) the accessory
+     backs the set up on its own, in its background slices; its files are in C:\\BACKUP\\DOCS\\LATEST, and
+     EBACKUP.INF has the set's LAST= (the schedule counts from it, the program's too).
+  2. Not again: an hour has not passed (two minutes more, no second backup).
+  3. Its window from the Desk menu ("  E-Backup"): the last backup and the next (shot), OK closes it.
+  4. On a 1 MB ST (ST-1) the accessory takes nothing and backs nothing up (guidelines 2.1).
+A shot after each step in WORK/MACHINE/shots; no CRASH.LOG.
+
+    acc_test.py WORK [MACHINE]          (ST:mono by default)
+"""
+import os
+import re
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, os.path.join(ROOT, "common", "tests", "speed"))
+sys.path.insert(0, os.path.join(ROOT, "common", "tools"))
+import speed  # noqa: E402
+
+failed = 0
+
+
+def check(ok, what):
+    global failed
+    print("%s %s" % ("ok  " if ok else "FAIL", what), flush=True)
+    failed += not ok
+
+
+def crashed(r):
+    for top, _, names in os.walk(r.hd):
+        for n in names:
+            if n.upper() == "CRASH.LOG":
+                return os.path.join(top, n)
+    m = re.search(r"Panic:.*|Bus Error|Address Error", r.console())
+    return m.group(0) if m else None
+
+
+def world(r):
+    r.put(os.path.join(ROOT, "binary", "ebackup.acc"))
+    r.write("EBACKUP.INF", "[OPTIONS]\nATARI=Rig\nNATFEATS=1\n"
+                           "[SET]\nNAME=Docs\nFOLDER=C:\\DOCS\nWHEN=every 1\nTO=C:\\BACKUP\n")
+    docs = os.path.join(r.hd, "DOCS")
+    os.makedirs(docs)
+    os.makedirs(os.path.join(r.hd, "BACKUP"))
+    for i in range(12):
+        with open(os.path.join(docs, "F%02d.TXT" % i), "wb") as f:
+            f.write(b"line %d\r\n" % i * (50 + 20 * i))
+
+
+def jobs(r):
+    return [l for l in r.console().splitlines() if l.startswith("EBACKUPACC job ")]
+
+
+def main():
+    work = os.path.abspath(sys.argv[1])
+    machine = sys.argv[2] if len(sys.argv) > 2 else "ST:mono"
+    r = speed.Rig(os.path.join(work, machine.replace(":", "-")), machine, display=":94")
+    try:
+        world(r)
+        r.start(boot=180)
+        what = r.describe()
+        r.shot("1-desktop")
+        end = time.time() + 300
+        while time.time() < end and not jobs(r):
+            time.sleep(3)
+        got = jobs(r)
+        r.shot("2-backed-up")
+        check(bool(got) and " r=0 " in got[0] and " sent=12 " in got[0],
+              "%s: the accessory backed the set up on its own (%s)" % (what, got[0] if got else "none"))
+        latest = os.path.join(r.hd, "BACKUP", "DOCS", "LATEST", "C", "DOCS")
+        have = sorted(os.listdir(latest)) if os.path.isdir(latest) else []
+        check(len(have) == 12, "its 12 files in C:\\BACKUP\\DOCS\\LATEST (%d)" % len(have))
+        name = [n for n in os.listdir(r.hd) if n.upper() == "EBACKUP.INF"]
+        inf = open(os.path.join(r.hd, name[0]), "rb").read().decode("latin-1") if name else ""
+        check(re.search(r"LAST=\d{4}-\d\d-\d\d \d\d:\d\d", inf) is not None, "EBACKUP.INF has the set's LAST=")
+        time.sleep(120)
+        check(len(jobs(r)) == 1, "not again within the hour (%d backups)" % len(jobs(r)))
+        # the Desk menu: its first entry under "Desk" after the line
+        r.menu(20, 60)
+        time.sleep(6)
+        r.shot("3-window")
+        opened = "EBACKUPACC opened" in r.console()
+        check(opened, "its window from the Desk menu")
+        r.key("Return")
+        time.sleep(3)
+        bad = crashed(r)
+        check(not bad, "no crash (%s)" % (bad or "none"))
+    finally:
+        r.stop()
+        r.m.stop()
+    # a 1 MB ST: no accessory work
+    r = speed.Rig(os.path.join(work, "ST-1"), "ST-1:mono", display=":94")
+    try:
+        world(r)
+        r.start(boot=180)
+        time.sleep(120)
+        check(not jobs(r) and "EBACKUPACC begins" not in r.console(),
+              "%s: no backup by the accessory under 2 MB" % r.describe())
+    finally:
+        r.stop()
+        r.m.stop()
+    print("all passed" if not failed else "%d failed" % failed)
+    sys.exit(1 if failed else 0)
+
+
+main()

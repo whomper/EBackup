@@ -44,6 +44,8 @@ typedef struct {
 	char gate[64];		/* the Gateway's address */
 	unsigned short gateport;	/* its backup service's port, 8980 */
 	short log;		/* Options > Write a log (guidelines 6.5) */
+	char program[160];	/* EBACKUP.PRG's path, written by it at its start: the accessory's Open EBackup */
+	short accmemkb, accheapkb;	/* the accessory's memory: as it measured (ACCMEMKB=), or as set (ACCHEAPKB=) */
 	short natfeats;		/* NATFEATS=1: the emulator's console, test rigs only (guidelines 6.5) */
 	short main_x, main_y, main_w, main_h;	/* the window, 0 = not yet placed */
 	short pane_w;		/* the sets pane's width */
