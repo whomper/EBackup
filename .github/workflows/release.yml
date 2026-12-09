@@ -66,7 +66,7 @@ jobs:
         # TLS060.OVL or certificates (EBackup makes no TLS connection: the Gateway is on the home network)
         run: |
           V=$(cat VERSION)
-          common="ebackup.hyp ebackup.prg ebackup.ref icons/ebackup.icn icons/ebackup.rsc icons/ebackmk.icn icons/ebacknv.rsc"
+          common="ebackup.acc ebackup.hyp ebackup.prg ebackup.ref icons/ebackup.icn icons/ebackup.rsc icons/ebackmk.icn icons/ebacknv.rsc"
           want_std=$(printf '%s\n' $common | sort | tr '\n' ' ')
           want_fb=$(printf '%s\n' $common | sort | tr '\n' ' ')
           got_std=$(unzip -Z1 "dist/ebackup-$V.zip" | grep -v '/$' | sort | tr '\n' ' ')

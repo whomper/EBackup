@@ -33,6 +33,13 @@ for its ColdFire. Take the one for your Atari and copy `EBACKUP.PRG`
 and `EBACKUP.HYP` into a folder of their own, on any drive. The help
 file is found next to the program, or in ST-Guide's or HypView's folder.
 
+For backups at their times, copy `EBACKUP.ACC` into the root of the
+drive your Atari starts from (or MagiC's or XaAES's folder of
+accessories) and start the Atari again: see
+[The accessory](#the-accessory). Start `EBACKUP.PRG` once afterwards,
+so the accessory learns where it is. On a 1 MB ST leave the accessory
+out: there EBackup backs up while it is open.
+
 EBackup keeps its settings in `EBACKUP.INF` in the root of the drive
 your Atari started from, so that every copy of EBackup on that Atari
 finds the same sets.
@@ -93,9 +100,10 @@ removes it from the list; its backups stay where they are.
 - **Back up to**: **the Gateway**, or **a folder** on a drive (see
   [Backing up to a drive](#backing-up-to-a-drive)).
 - **When**: **By hand**, **Daily at** a time, **Every** so many hours,
-  or **At start** (when EBackup starts). In this version the program
-  backs up by hand and at start; the times come with EBackup's
-  accessory.
+  or **At start** (when the Atari or EBackup starts). The accessory
+  keeps the times (see [The accessory](#the-accessory)); while EBackup
+  is open, and on a 1 MB ST, EBackup keeps them itself. A time missed
+  while the Atari was off is made up soon after it starts again.
 
 ## Backing up
 
@@ -121,6 +129,37 @@ that did not change with the one before, so it takes only the room of
 what changed. **Keep up to N versions** (5 by default) sets how many
 each set keeps; the oldest goes when there are more. A file deleted on
 the Atari stays on the Gateway until the last version that has it goes.
+
+## The accessory
+
+`EBACKUP.ACC` is **E-Backup** in the Desk menu. It backs up the sets
+that have a time (**Daily at**, **Every**, **At start**) in the
+background, a minute after the Atari starts and whenever one is due,
+while you use other programs. Under plain TOS it works in short steps
+between the other programs' events, and only while the mouse and keys
+rest. Under MagiC, or MiNT with XaAES or N.AES, it runs side by side
+with everything.
+
+Its window shows the last backup ("Last: Documents, today 13:37: 14
+files, 2.3 MB, all safe", or why it wasn't done), the next one, and the
+one running, with its bar:
+
+- **Back up now**: the set due next, at once, in the background.
+- **Stop**: stops the backup running; what was sent is kept.
+- **Open EBackup**: starts the program (under MagiC or MiNT, or from a
+  desktop that starts programs for others, such as Thing or Teradesk).
+
+A backup at its time that couldn't be done says so once: as a
+notification where the system shows them, else when the window is next
+opened. The set is tried again at its next time.
+
+Under plain TOS the accessory stands aside while EBackup is open, and
+EBackup keeps the times. Under MagiC or MiNT, **Back up now** in
+EBackup hands the backup to the accessory, and the status line follows
+it: "Backing up Documents in E-Backup · 42%". EBackup can be closed
+meanwhile: the accessory finishes the backup. If the accessory stops
+answering, EBackup says "E-Backup stopped answering; Documents stays
+due", and the set is tried again at its next time.
 
 ## Compare
 
@@ -220,6 +259,12 @@ compared file gives its menu.
   more files than fit; split it into two sets.
 - **"The Atari's disk refused to write"**: the disk is full or locked,
   during a restore.
+- **"E-Backup has no sets yet: make one in EBackup."**: the accessory
+  has nothing to back up; make a set in EBackup.
+- **"EBACKUP.PRG isn't where it was."**: the program was moved; start
+  it once from its new place, and **Open EBackup** finds it again.
+- **"Couldn't start EBackup."**: the system wouldn't start it; start it
+  from the desktop.
 
 ## EBACKUP.INF
 

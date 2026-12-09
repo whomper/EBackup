@@ -33,6 +33,7 @@ Download the latest `ebackup-x.y.zip` from **[Releases](../../releases/latest)**
 | File | What it is |
 |---|---|
 | `ebackup.prg` | the program (in the FireBee package, built for the FireBee) |
+| `ebackup.acc` | E-Backup, the desk accessory that backs up at the sets' times (not on a 1 MB ST) |
 | `ebackup.hyp`, `ebackup.ref` | the guide, for EHypView or ST-Guide (the Help key) |
 | `icons/` | the desktop icon |
 
@@ -40,7 +41,10 @@ Download the latest `ebackup-x.y.zip` from **[Releases](../../releases/latest)**
 2. Start `ebackup.prg`, and give the Gateway's address in **Options > Settings > Gateway**.
 3. **Backup > New set...**, then **Back up now**.
 
-A set backs up when you say so, or when EBackup starts; at set times later, with EBackup's accessory.
+A set backs up when you say so, when the Atari or EBackup starts, daily at a time or every few hours. The times
+are kept by `ebackup.acc` in the boot drive's root (or the accessories' folder) in the background, or by EBackup
+while it is open. Under MagiC or MiNT the accessory runs side by side with everything, and EBackup hands it its
+backups.
 
 **Needs:** TOS 1.04 or newer, EmuTOS, MagiC or MiNT; 640×200 or larger; 1 MB; STinG or MiNTnet; the AERA
 Gateway 1.83 or newer on your home network. Under TOS, put Atari's `FOLDR100.PRG` first in `AUTO`, renamed for
@@ -64,7 +68,7 @@ network only, and its log names which Atari backed up, never what.
 
 ```sh
 sudo apt install gcc-m68k-linux-gnu python3   # Debian/Ubuntu
-make            # binary/ebackup.prg and binary/firebee/ebackup.prg
+make            # binary/ebackup.prg and .acc, and the FireBee's in binary/firebee/
 make test       # the backup engine and the Gateway's backup service, on this computer
 make dist       # the two zips of a release (needs hcp: common/tools/build-hcp.sh)
 ```
@@ -75,7 +79,7 @@ make dist       # the two zips of a release (needs hcp: common/tools/build-hcp.s
 
 ```
 src/        the backup engine: sets, scan, backup, restore (also built for this computer)
-ui/         GEM: the window, dialogs, menus
+ui/         GEM: the window, dialogs, menus; ebackacc.c, the accessory
 gate/       backupgate, the Gateway's backup service (AERA-Gateway takes it from here)
 common/     the shared AERA library (from AERA-Atari)
 gateway/    the Gateway's shared code, read-only (from AERA-Gateway)
@@ -87,7 +91,8 @@ docs/       the guide (GUIDE.md, the source of ebackup.hyp)
 
 - `make test`, `make itest`: the engine and backupgate on this computer, and the engine against a real
   backupgate (backups, versions, restore byte for byte).
-- `tests/hatari/`: the program in Hatari with real TOS (back up, compare, restore, the dialogs, speed).
+- `tests/hatari/`: the program in Hatari with real TOS (back up, compare, restore, the dialogs, speed); the
+  accessory, first and second boot (`acc_test.py`); the two side by side under XaAES (`par_test.py`).
 - `make aranym`: MiNT and XaAES on a 32-bit screen.
 
 ## Licence

@@ -50,7 +50,7 @@ OBJDIR  := build
 OBJS    := $(OBJDIR)/crt0.o $(OBJDIR)/sting_s.o $(OBJDIR)/crash_s.o $(OBJDIR)/nf.o $(addprefix $(OBJDIR)/,$(addsuffix .o,$(CORE) $(ATARI) $(UI)))
 HDRS    := $(wildcard src/*.h atari/*.h ui/*.h common/src/*.h common/atari/*.h common/atari/include/*.h common/ui/*.h)
 
-all: binary/ebackup.prg binary/ebackup.acc binary/firebee/ebackup.prg
+all: binary/ebackup.prg binary/ebackup.acc binary/firebee/ebackup.prg binary/firebee/ebackup.acc
 
 # EBACKUP.ACC, "E-Backup" (ui/ebackacc.c, phase 2): the accessory that runs the schedule. The backup engine
 # with EMail check's frame (its own few drawing calls for the shared About box and dialogs), its own objects
@@ -179,16 +179,22 @@ $(OBJDIR)/prof/EBACKUP.PRG: $(OBJDIR)/prof/ebackup.elf common/tools/elf2tos.py
 binary/firebee/ebackup.prg: $(OBJDIR)/ebackup.elf common/tools/mkfirebee.py common/atari/cpucheck_cf.S common/atari/ll64.c
 	mkdir -p binary/firebee
 	python3 common/tools/mkfirebee.py --elf $(OBJDIR)/ebackup.elf $@
+# and EBACKUP.ACC the same way (as EMail's EMAILCHK.ACC), from build/acc's rules
+binary/firebee/ebackup.acc: binary/ebackup.acc common/tools/mkfirebee.py common/atari/cpucheck_cf.S common/atari/ll64.c
+	mkdir -p binary/firebee
+	python3 common/tools/mkfirebee.py --elf $(ACCDIR)/ebackacc.elf --make 'OBJDIR=$(ACCDIR) APPCF=' \
+		--outdir $(OBJDIR)/cfacc/ --prgflags 7 $@
 
 # a release is two packages and nothing else, the same names in both (the guidelines, 7.4): dist/ebackup-x.y.zip
-# for the ST, STE, TT and Falcon, and dist/ebackup-x.y-firebee.zip with the FireBee's ebackup.prg. Every name in
-# lowercase (6.6), the icons' too, in icons/. No TLS files: EBackup makes no TLS connection
+# for the ST, STE, TT and Falcon, and dist/ebackup-x.y-firebee.zip with the FireBee's ebackup.prg and
+# ebackup.acc. Every name in lowercase (6.6), the icons' too, in icons/. No TLS files: EBackup makes no TLS
+# connection
 ICONS   := icons/EBACKUP.RSC icons/EBACKNV.RSC icons/EBACKUP.ICN icons/EBACKMK.ICN
 dist: all help
 	rm -rf dist
 	mkdir -p dist/zip/icons dist/zipfb/icons
-	cp binary/ebackup.prg binary/ebackup.hyp binary/ebackup.ref dist/zip/
-	cp binary/firebee/ebackup.prg binary/ebackup.hyp binary/ebackup.ref dist/zipfb/
+	cp binary/ebackup.prg binary/ebackup.acc binary/ebackup.hyp binary/ebackup.ref dist/zip/
+	cp binary/firebee/ebackup.prg binary/firebee/ebackup.acc binary/ebackup.hyp binary/ebackup.ref dist/zipfb/
 	for f in $(ICONS); do l=$$(basename $$f | tr A-Z a-z); cp $$f dist/zip/icons/$$l; cp $$f dist/zipfb/icons/$$l; done
 	cd dist/zip && zip -q -9 -r ../ebackup-$(VERSION_STR).zip .
 	cd dist/zipfb && zip -q -9 -r ../ebackup-$(VERSION_STR)-firebee.zip .
