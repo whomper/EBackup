@@ -13,8 +13,8 @@ a folder or a whole set, as it is now or as it was.
   of at least 640×200 (ST medium)
 - A TCP/IP stack: **STinG** on plain TOS, or **MiNTnet** under FreeMiNT,
   or MagiC-Net
-- The **Gateway** on your home network (a Raspberry Pi with AERA Gateway
-  1.83 or newer), with its backup service installed: see
+- The **AERA Gateway** 1.83 or newer on your home network, with its
+  backup service installed: see
   [The Gateway](#the-gateway)
 - Under TOS, Atari's `FOLDR100.PRG` in your `AUTO` folder, renamed for
   more room (`FOLDR400.PRG`): TOS keeps an entry for every folder a
@@ -37,8 +37,8 @@ finds the same sets.
 ## The Gateway
 
 The backups live on the Gateway, in a folder named when its backup
-service is installed: the Pi's SD card by default, or a USB disk. On the
-Pi, after updating the Gateway:
+service is installed: the Gateway's own storage by default, or a disk of
+your choice. On the Gateway, after updating it:
 
     sudo aera-gateway install backup
     sudo aera-gateway install backup --store /media/usb/backups
@@ -180,7 +180,7 @@ compared file gives its menu.
 
 ## When something goes wrong
 
-- **"The Gateway doesn't answer: is it on?"**: the Pi is off, not on
+- **"The Gateway doesn't answer: is it on?"**: the Gateway is off, not on
   the network, or the address or port in **Settings > Gateway** is not
   its own. The info line says "not answering" too.
 - **"The Gateway's disk is full."**: the backup stopped; what was sent

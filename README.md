@@ -1,118 +1,103 @@
 # EBackup
 
-<img src="docs/icon16.png" width="96" align="right" alt="EBackup icon: a clock in a dark bezel, ringed by a blue arrow turning back, its hands at eight o'clock">
+<img src="docs/icon16.png" width="96" align="right" alt="EBackup icon: a clock in a dark bezel, ringed by a blue arrow turning back">
 
-*Time travel for your files, on any Atari.* Back up the folders and files of any Atari ST, STE, TT, Falcon or FireBee to the AERA Gateway, with
-versions, a compare and a restore. Written in C for GEM.
+*Time travel for your files, on any Atari.* EBackup keeps your Atari's folders safe on the AERA Gateway at
+home, with no floppies and no second hard disk, and any day's copy of a file comes back in a few clicks.
 
 **Highlights**
 
-- **Backup sets:** the folders to back up, what to leave out (`*.BAK *.TMP`), and when: by hand, or when
-  EBackup starts; at set times (daily, every few hours) with the accessory, later.
-- **Only what changed:** a file is copied when its archive bit says it changed, or its date or size differs
-  from the last backup; the bit is cleared only once the Gateway has the file safe.
-- **Versions:** up to five versions of each set kept on the Gateway (you choose how many); files that didn't
-  change are shared between versions, so a version costs only what changed.
-- **Compare:** every file and folder marked New, Changed, Deleted or Same against the last backup.
-- **Restore:** a file, a folder, a whole set or an older version, to its place or to another folder; it asks
-  before overwriting.
-- **Every Atari:** from a 1 MB ST to a Falcon, under TOS, MiNT or MagiC, and the FireBee in its own package.
-- **Modern but Atari:** the family's windows, menus, keys, progress bar and help in EHypView or ST-Guide.
-
-*The first version is the program: it backs up by hand and when it starts. The accessory that backs up on a
-schedule comes next.*
+- **Any day's file, back in a few clicks:** the letter you wrote over last Tuesday, the folder you deleted, a
+  whole drive. Pick the version, Restore, and it is back with its own date.
+- **Only what changed is copied:** the first backup takes all; after that a few changed letters go in seconds,
+  even on a 1 MB ST.
+- **See before you back up:** Compare marks every file and folder New, Changed, Deleted or Same against the last
+  backup, and shows how many versions the Gateway keeps of each.
+- **Ten versions for little more than one:** files that didn't change are shared between versions, so a week of
+  backups of a 40 MB hard disk costs only what changed.
+- **Safe all the way:** a file counts as backed up only once the Gateway has it; every restored file is checked;
+  it asks before writing over anything; a backup stopped halfway goes on from there next time.
+- **Every Atari, one Gateway:** from a 1 MB ST to the STE, TT and Falcon, and the FireBee in a package of its
+  own, built for its ColdFire; under TOS, EmuTOS, MiNT or MagiC. Several Ataris back up to the same AERA
+  Gateway, each under its own name.
+- **Looks and works like the rest of AERA:** the family's window, keys and menus, a progress bar with the time
+  left, and the guide on the Help key.
 
 ![EBackup on a Falcon in 640x480 with 256 colours: the backup sets on the left, a set compared with its last backup on the right](docs/screenshot.png)
 
 ## Getting started
 
 Download the latest `ebackup-x.y.zip` from **[Releases](../../releases/latest)** (on a FireBee,
-`ebackup-x.y-firebee.zip`) and unpack it. It contains:
+`ebackup-x.y-firebee.zip`) and unpack it:
 
 | File | What it is |
 |---|---|
-| `ebackup.prg` | the program, for every ST, STE, TT and Falcon (the FireBee package: for the FireBee) |
-| `ebackup.hyp`, `ebackup.ref` | the help, for EHypView or ST-Guide |
+| `ebackup.prg` | the program (in the FireBee package, built for the FireBee) |
+| `ebackup.hyp`, `ebackup.ref` | the guide, for EHypView or ST-Guide (the Help key) |
 | `icons/` | the desktop icon |
 
-1. Set up the Gateway's backup service (below).
-2. Start `ebackup.prg` from anywhere, and give the Gateway's address in Options > Settings > Gateway.
-3. Make a backup set, then **Back up now**. Press **Help** in EBackup for the guide.
+1. Install the Gateway's backup service (below).
+2. Start `ebackup.prg`, and give the Gateway's address in **Options > Settings > Gateway**.
+3. **Backup > New set...**, then **Back up now**.
 
-**Needs:** TOS 1.04 or newer, EmuTOS, MagiC or MiNT; 640×200 or larger; 1 MB; STinG or MiNTnet; AERA-Gateway
-1.83 or newer on your home network, with its backup service.
+A set backs up when you say so, or when EBackup starts; at set times later, with EBackup's accessory.
 
-**Under TOS, put Atari's `FOLDR100.PRG` first in `AUTO`**, renamed for more room (`FOLDR400.PRG`).
-TOS keeps an entry in a small internal pool for every folder a program has looked into, and halts with
-"OUT OF INTERNAL MEMORY" when it runs out; a backup looks into many folders.
+**Needs:** TOS 1.04 or newer, EmuTOS, MagiC or MiNT; 640×200 or larger; 1 MB; STinG or MiNTnet; the AERA
+Gateway 1.83 or newer on your home network. Under TOS, put Atari's `FOLDR100.PRG` first in `AUTO`, renamed for
+more room (`FOLDR400.PRG`): a backup looks into many folders.
 
-**With STinG, set the Delay in `STING.CPX` to suit the machine:** 10 on a Falcon or TT, 25 to 50 on an ST, as
-STinG's manual says. STinG looks at the network card that often, so it sets the speed of every STinG program.
+## How it reaches the Gateway
 
-## The Gateway
-
-EBackup keeps its backups on **[AERA-Gateway](https://github.com/whomper/AERA-Gateway)**, a small service on
-a Raspberry Pi on your home network: its backup service holds each set's versions, in a folder chosen when it
-is installed (the Pi's SD card, or a USB disk), and the list of files that makes Compare quick. EBackup needs it:
-there is nowhere else to back up to. On the Pi, with Gateway 1.83 or newer:
+EBackup keeps its backups on the **[AERA Gateway](https://github.com/whomper/AERA-Gateway)** on your home
+network; the Gateway's page says what it runs on and how to set it up. Its backup service holds each set's
+versions and the list of files that makes Compare quick. On the Gateway, with 1.83 or newer:
 
 ```sh
-sudo aera-gateway install backup                 # the backups on the SD card
-sudo aera-gateway install backup --store DIR     # or in DIR, on a USB disk (ext4)
+sudo aera-gateway install backup                 # the backups in the Gateway's own storage
+sudo aera-gateway install backup --store DIR     # or in DIR, on a disk of your choice
 ```
 
-The store must be on a Linux disk (ext4): the versions share unchanged files as hard links. The service listens
-on port 8980, on the home network only, and its log names which Atari backed up, never what.
+The store needs a disk that keeps hard links (not FAT or exFAT). The service listens on port 8980, on the home
+network only, and its log names which Atari backed up, never what.
 
 ## Building
 
 ```sh
-sudo apt install gcc-m68k-linux-gnu python3   # Debian/Ubuntu; no MiNTLib needed
-make            # binary/ebackup.prg, and binary/firebee/ebackup.prg
-make test       # the backup engine on this computer, and the Gateway's backup service
-make itest      # the engine against a real backupgate here: backups, versions, restore
-make dist       # dist/ebackup-x.y.zip and ebackup-x.y-firebee.zip, as on the Releases page
-make help HCP=/path/to/hcp   # ebackup.hyp from docs/GUIDE.md (common/tools/build-hcp.sh builds hcp)
+sudo apt install gcc-m68k-linux-gnu python3   # Debian/Ubuntu
+make            # binary/ebackup.prg and binary/firebee/ebackup.prg
+make test       # the backup engine and the Gateway's backup service, on this computer
+make dist       # the two zips of a release (needs hcp: common/tools/build-hcp.sh)
 ```
 
-`binary/` and `dist/` are what make builds; they are never committed, and a build changes no tracked
-file. A release: `tools/bump.py`, commit and push, then **Actions > Release > Run workflow** on `main`
-with what is new. Builds in between are never handed out: to try a change, release it.
+`binary/` and `dist/` are never committed. Releases come from the Release workflow on `main`.
 
 ## Source
 
 ```
-src/        the backup engine: sets, scan, compare, transfer; also built for this computer in the tests
+src/        the backup engine: sets, scan, backup, restore (also built for this computer)
 ui/         GEM: the window, dialogs, menus
 gate/       backupgate, the Gateway's backup service (AERA-Gateway takes it from here)
 common/     the shared AERA library (from AERA-Atari)
 gateway/    the Gateway's shared code, read-only (from AERA-Gateway)
-tests/      host unit tests (tests/host), Hatari rigs (tests/hatari), the ARAnyM row's settings (tests/aranym)
-docs/       the user guide (GUIDE.md, the source of ebackup.hyp)
+tests/      host tests, Hatari rigs, the ARAnyM row
+docs/       the guide (GUIDE.md, the source of ebackup.hyp)
 ```
 
 ## Tests
 
-- `make test`: the engine's unit tests, backupgate's tests (`make gatetest`), and the 68000 check of the program.
-- `make itest`: the engine, built for this computer, against a real backupgate: backups, versions, a backup
-  cut short, restore byte for byte.
-- `tests/hatari/backup_test.py WORK [MACHINE]`: the program in Hatari with real TOS through a backupgate here:
-  Back up now, Compare, Restore, and the alert before overwriting.
-- `tests/hatari/look_test.py WORK [MACHINE]`: the window, About, Settings and the set dialog, shot one by one.
-- `tests/hatari/archbit.py`: when TOS sets a file's archive bit, on a real FAT floppy.
-- `make aranym`: the regression gate's MiNT + XaAES row on a 32-bit screen in ARAnyM.
+- `make test`, `make itest`: the engine and backupgate on this computer, and the engine against a real
+  backupgate (backups, versions, restore byte for byte).
+- `tests/hatari/`: the program in Hatari with real TOS (back up, compare, restore, the dialogs, speed).
+- `make aranym`: MiNT and XaAES on a 32-bit screen.
 
 ## Licence
 
-EBackup is free software: you can redistribute it and/or modify it under
-the terms of the GNU General Public License as published by the Free
-Software Foundation, either version 2 of the License, or (at your option)
-any later version. It is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See [COPYING](COPYING).
+EBackup is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
+License as published by the Free Software Foundation, either version 2 of the License, or (at your option) any
+later version. See [COPYING](COPYING).
 
 Copyright (C) 2026 AERA | Erez Yaary.
 
 ---
 
-Part of **AERA** for Atari: [ECal](https://github.com/whomper/ECal) · [EContact](https://github.com/whomper/EContact) · [EMail](https://github.com/whomper/EMail) · [EFTP](https://github.com/whomper/EFTP) · [EHypView](https://github.com/whomper/EHypView) · [ClaudeST](https://github.com/whomper/ClaudeST) · [EWeb](https://github.com/whomper/EWeb) · [EUpdate](https://github.com/whomper/EUpdate) · [EPDF](https://github.com/whomper/EPDF) · [EBackup](https://github.com/whomper/EBackup) · 8-bit: [EDOS](https://github.com/whomper/EDOS) · [EFTP_XL](https://github.com/whomper/EFTP_XL) · Gateway: [AERA-Gateway](https://github.com/whomper/AERA-Gateway)
+Part of **AERA** for Atari: [ECal](https://github.com/whomper/ECal) · [EContact](https://github.com/whomper/EContact) · [EMail](https://github.com/whomper/EMail) · [EFTP](https://github.com/whomper/EFTP) · [EHypView](https://github.com/whomper/EHypView) · [ClaudeST](https://github.com/whomper/ClaudeST) · [EWeb](https://github.com/whomper/EWeb) · [EUpdate](https://github.com/whomper/EUpdate) · [EPDF](https://github.com/whomper/EPDF) · [EBackup](https://github.com/whomper/EBackup) · [EPlay](https://github.com/whomper/EPlay) · [EVideo](https://github.com/whomper/EVideo) · 8-bit: [EDOS](https://github.com/whomper/EDOS) · [EFTP_XL](https://github.com/whomper/EFTP_XL) · Gateway: [AERA-Gateway](https://github.com/whomper/AERA-Gateway)

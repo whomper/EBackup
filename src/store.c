@@ -256,7 +256,7 @@ static void build(SBUF *b)
 	put_fmt(b, "1 = ask before a restore writes over a file", "ASKOVER", "%d", opt.askover);
 	put_fmt(b, "1 = Add folder... and To a folder... use the system's file selector, 0 = the family's file dialog",
 		"SYSFSEL", "%d", opt.sysfsel);
-	put_str(b, "the Gateway's address (aera-gateway install backup on a Raspberry Pi)", "GATE", opt.gate);
+	put_str(b, "the Gateway's address (aera-gateway install backup on the AERA Gateway)", "GATE", opt.gate);
 	put_fmt(b, "the Gateway's port for backups", "GATEPORT", "%u", opt.gateport);
 	put_fmt(b, "1 = write EBACKUP.LOG (Options > Write a log)", "LOG", "%d", opt.log);
 	/* only the test rigs write NATFEATS=1, in no Settings page; kept only where it was read (guidelines 6.5) */
