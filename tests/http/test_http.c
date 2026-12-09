@@ -35,6 +35,7 @@ static void check(int ok, const char *what)
 static unsigned long now;
 static char sent[8][20000];	/* what the client wrote to each connection */
 static long sentlen[8];
+static long opened_buf[8];	/* net_sendbuf when each connection was opened */
 static long writes[8], first_write[8];	/* net_write calls on each connection, and the first's length */
 static char host_of[8][80];
 static const char *answers[8];
@@ -74,6 +75,8 @@ int net_open(const char *host, unsigned short port, char *err, int errlen)
 	snprintf(host_of[nconn], sizeof(host_of[nconn]), "%s:%u", host, port);
 	sentlen[nconn] = 0;
 	sent[nconn][0] = 0;
+	opened_buf[nconn] = net_sendbuf;
+	net_sendbuf_got = net_sendbuf;	/* (as STinG with room in its pool) */
 	writes[nconn] = first_write[nconn] = 0;
 	fed[nconn] = 0;
 	seg[nconn] = 0;
@@ -328,6 +331,42 @@ static void t_eplay(void)
 		check(hd && sentlen[0] == (hd + 4 - sent[0]) + (long)sizeof(big) && !memcmp(hd + 4, big, sizeof(big)),
 		      "a 16 KB piece: every byte, in order");
 		check(writes[0] == 5, "a 16 KB piece: 5 writes (16 KB and the head in 4 KB pieces)");
+	}
+
+	/* an upload's output buffer (STinG's: 4 KB held each 4 KB back for the receiver's delayed ACK): a GET on
+	   the stack's own 4 KB, then a 16 KB piece to the same server on a connection opened again with 16 KB, then
+	   a GET on that one, kept; a small POST asks nothing more */
+	{
+		static char big[16384];
+		HTTPREQ qb, qg;
+		memset(big, 'x', sizeof(big));	/* (no NUL: the stand-in counts the requests sent as text) */
+		reset();
+		script(0, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", -1);
+		script(1, "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nat 16384\n\001HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
+		       -1);
+		memset(&qg, 0, sizeof(qg));
+		qg.url = "http://192.168.1.x:8980/v1/manifest?a=Falcon";
+		sb_reset(&b);
+		check(http_request(&qg, &b, 1000, &rs, err, sizeof(err)) && rs.status == 200 && nconn == 1 &&
+		      opened_buf[0] == 4096, "a GET: the stack's 4 KB output buffer");
+		memset(&qb, 0, sizeof(qb));
+		qb.url = "http://192.168.1.x:8980/v1/put?a=Falcon&p=C%3A%5CBIG";
+		qb.post = big;
+		qb.post_len = sizeof(big);
+		qb.ctype = "application/octet-stream";
+		sb_reset(&b);
+		check(http_request(&qb, &b, 1000, &rs, err, sizeof(err)) && rs.status == 200 && nconn == 2 &&
+		      opened_buf[1] == 16384 && net_sendbuf == 4096,
+		      "an upload: a connection opened again with a 16 KB output buffer, the default as it was");
+		sb_reset(&b);
+		check(http_request(&qg, &b, 1000, &rs, err, sizeof(err)) && rs.status == 200 && nconn == 2,
+		      "a GET after it: the 16 KB connection kept");
+		reset();
+		script(0, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", -1);
+		qb.post_len = 3000;
+		sb_reset(&b);
+		check(http_request(&qb, &b, 1000, &rs, err, sizeof(err)) && opened_buf[0] == 4096,
+		      "a POST of under 4 KB: no more than the 4 KB");
 	}
 
 	/* a POST redirected: 302 a GET, without the key on another host */
