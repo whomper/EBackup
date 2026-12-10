@@ -83,15 +83,18 @@ ui/         GEM: the window, dialogs, menus; ebackacc.c, the accessory
 gate/       backupgate, the Gateway's backup service (AERA-Gateway takes it from here)
 common/     the shared AERA library (from AERA-Atari)
 gateway/    the Gateway's shared code, read-only (from AERA-Gateway)
-tests/      host tests, Hatari rigs, the ARAnyM row
+tests/      host tests, and the rigs for the emulated machines (Hatari, ARAnyM)
 docs/       the guide (GUIDE.md, the source of ebackup.hyp)
 ```
 
 ## Tests
 
+EBackup is tested on a real Falcon and in daily use there, and on the family's emulated machines: the ST (1 MB
+too), STE, TT and FireBee, under TOS, EmuTOS and MiNT.
+
 - `make test`, `make itest`: the engine and backupgate on this computer, and the engine against a real
   backupgate (backups, versions, restore byte for byte).
-- `tests/hatari/`: the program in Hatari with real TOS (back up, compare, restore, the dialogs, speed); the
+- `tests/hatari/`: the emulated machines with real TOS (back up, compare, restore, the dialogs, speed); the
   accessory, first and second boot (`acc_test.py`); the two side by side under XaAES (`par_test.py`).
 - `make aranym`: MiNT and XaAES on a 32-bit screen.
 
