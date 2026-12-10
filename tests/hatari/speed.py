@@ -14,6 +14,9 @@ A backupgate runs here, reached through FAKESTNG as in backup_test.py. The world
                backed up as a job, and the transfer's rate from its job line (bytes=, ms=)
   the set "Drive": C:\\MANY backed up to a folder on the drive, C:\\BACKUP (decided 9 Dec 2026): its 300 files
                written there, then 30 of them changed and backed up again (each old copy moved into a version)
+  the corpus (tests/corpus.py, docs/CORPUS.md; guidelines 1.7), to a folder on the drive: the set "Disk", its
+               typical case (268 files, 3.4 MB), backed up, then a week's changes backed up; on the Falcon also
+               "Heavy", the heavy case (902 files, 13.8 MB), the same two ways
 
     speed.py WORK [MACHINE]          (ST:mono by default; Falcon-4:16 the other stock machine)
 
@@ -36,6 +39,8 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "common", "tests", "speed"))
 sys.path.insert(0, os.path.join(ROOT, "common", "tools"))
 import speed  # noqa: E402
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import corpus  # noqa: E402
 
 
 def free_port():
@@ -84,8 +89,15 @@ def main():
                                "[SET]\nNAME=Many\nFOLDER=C:\\MANY\nWHEN=hand\n"
                                "[SET]\nNAME=Letters\nFOLDER=C:\\LETTERS\nWHEN=hand\n"
                                "[SET]\nNAME=Big\nFOLDER=C:\\BIG\nWHEN=hand\n"
-                               "[SET]\nNAME=Drive\nFOLDER=C:\\MANY\nWHEN=hand\nTO=C:\\BACKUP\n" % port)
+                               "[SET]\nNAME=Drive\nFOLDER=C:\\MANY\nWHEN=hand\nTO=C:\\BACKUP\n"
+                               "[SET]\nNAME=Disk\nFOLDER=C:\\DISK\nWHEN=hand\nTO=C:\\BACKUP2\n%s" %
+                (port, "" if r.st else "[SET]\nNAME=Heavy\nFOLDER=C:\\HEAVY\nWHEN=hand\nTO=C:\\BACKUP3\n"))
         os.makedirs(os.path.join(r.hd, "BACKUP"))
+        os.makedirs(os.path.join(r.hd, "BACKUP2"))
+        corpus.make(os.path.join(r.hd, "DISK"), "typical")
+        if not r.st:
+            os.makedirs(os.path.join(r.hd, "BACKUP3"))
+            corpus.make(os.path.join(r.hd, "HEAVY"), "heavy")
         rnd = random.Random(1)
         for k in range(6):
             sub = os.path.join(r.hd, "MANY", "DIR%d" % k)
@@ -153,13 +165,35 @@ def main():
         line = wait_jobs(5)
         if not line or " r=0 " not in line or " sent=30 " not in line:
             print("FAIL  the second backup to the drive didn't end well: %s" % line)
+        # the corpus (guidelines 1.7): its typical case, then a week's changes; on the Falcon its heavy case too
+        n = 5
+        for name, case in (("Disk", "typical"), ("Heavy", "heavy"))[: 1 if r.st else 2]:
+            root = os.path.join(r.hd, "DISK" if case == "typical" else "HEAVY")
+            time.sleep(5)       # the turns after the backup before it, as below
+            r.act("the next set (%s)" % name, speed.KEY, lambda: r.key("Down"))
+            r.act("Back up now to the drive: the corpus, %s (%s)" % (case, corpus.summary(root).split(",")[0]),
+                  speed.KEY, lambda: r.key("ctrl+b"), job=True, moving=True)
+            n += 1
+            line = wait_jobs(n, 1800)
+            if not line or " r=0 " not in line:
+                print("FAIL  the corpus's %s backup didn't end well: %s" % (case, line))
+            corpus.change(root, case)
+            # the turns after a backup (the INF saved, the counts, the Gateway's line) done first: a key in a
+            # long turn can lose its Control on TOS 1.04, and ^B came as a plain b (10 Dec 2026)
+            time.sleep(5)
+            r.act("Back up now to the drive: the corpus, %s, a week's changes" % case, speed.KEY,
+                  lambda: r.key("ctrl+b"), job=True, moving=True)
+            n += 1
+            line = wait_jobs(n, 1800)
+            if not line or " r=0 " not in line:
+                print("FAIL  the corpus's %s changes didn't end well: %s" % (case, line))
         r.act("the set's dialog (^I)", big, lambda: r.key("ctrl+i"))
         r.act("the set's dialog closed (Undo)", speed.WINDOW, undo)
         r.act("About", speed.ABOUT_ST if r.st else speed.DIALOG, lambda: r.menu(40, 28))
         r.act("About closed", speed.WINDOW, lambda: r.key("Return"))
         print("on %s" % what)
         rc = r.report()
-        if any(not l or " r=0 " not in l for l in [wait_jobs(k, 1) for k in range(1, 6)]):
+        if any(not l or " r=0 " not in l for l in [wait_jobs(k, 1) for k in range(1, n + 1)]):
             rc = 1
     finally:
         r.stop()
