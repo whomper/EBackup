@@ -603,6 +603,7 @@ int app_main(void)
 		}
 	}
 	nf_on = opt.natfeats;
+	fs_keep_open = 1;	/* the program's own files: a file read on from read to read, not sought each time */
 	dlg_title = "EBackup";
 	dlg_redraw_hook = win_redraw_msg;
 	colours_init();
