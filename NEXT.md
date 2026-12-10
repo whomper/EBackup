@@ -13,8 +13,15 @@ Picked up from here when the work starts again. Delete this file before 0.6 is r
 - Restore's versions (e7b45edbe): a line's fields read right, so "on the Atari now" shows and a set's versions
   their bytes; the dialog 51 characters wide.
 - README Tests: the real-hardware sentence, guidelines 1.6 (52e16774c).
+- A file kept open from read to read (c4230ddde): no Fseek far into a big file each time; a 6 MB file from a FAT
+  disk 201.7 s -> 28.6 s (tests/hatari/bigfile_test.py). The program always; the accessory only under MiNT.
 
 ## Next
+
+0. The accessory on a single-tasking TOS still opens and seeks for every read: read a whole piece per open
+   where the turn allows (adaptive, never over the turn's limit). Proposed to the owner 10 Dec 2026; into 0.6
+   unless the owner says otherwise. Then open the next file (or read the next piece) while the Gateway's
+   answer is awaited, which helps most with many small files.
 
 1. The 0.5 EBACKUP.LOG from a Falcon backup to the Gateway, with the Gateway's log (Gateway 1.90,
    backupgate 1.2 times each backup's pieces) and STING.INF's ALLOCMEM line: awaited, promised this week.
