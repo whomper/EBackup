@@ -110,7 +110,6 @@ typedef struct {
 	short p_last;			/* it was its file's last */
 	long p_fi, p_n;			/* its file (scan.f[]) and its length */
 	unsigned long p_t0, p_sent;	/* when its sending began and ended */
-	char p_url[2048];		/* its request (http_recv finds its connection by it) */
 	char why[160];			/* its words, or http.c's */
 } BACKUP;
 

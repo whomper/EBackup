@@ -155,11 +155,13 @@ static int ask_recv(BACKUP *b, SBUF *ans)
 {
 	HTTPREQ q;
 	HTTPRESP rs;
-	char err[160], t[140];
+	char err[160], t[140], url[240];
 	unsigned long t1 = pf_ms(), end;
 	int ok;
+	/* (http_recv finds the connection by the server alone: the base, not the piece's whole request) */
+	snprintf(url, sizeof(url), "%s/v1/put", b->base);
 	memset(&q, 0, sizeof(q));
-	q.url = b->p_url;
+	q.url = url;
 	q.flags = HTTP_ANY;
 	q.post = "";			/* (a POST's answer) */
 	q.timeout_ms = 30000;
@@ -448,7 +450,6 @@ static int send_piped(BACKUP *b, const char *q, long n, int last, SBUF *ans)
 	b->p_n = n;
 	b->p_t0 = t0;
 	b->p_sent = sent;
-	str_copy(b->p_url, q, sizeof(b->p_url));
 	b->pend = 1;
 	if (r < 0)
 		return -1;
