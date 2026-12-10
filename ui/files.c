@@ -364,9 +364,9 @@ static void draw(WIN *w, GRECT *clip)
 {
 	long i, end;
 	short x0 = win_x0(w), cols = win_cols(w);
-	/* State 10 wide, Size 11 ("1012 bytes" and a space before the date: at 10 it ran into the date, 10 Dec
-	   2026), Date 10, Ver. the last 4 */
-	short cn = 0, cs = cols - 35, cz = cols - 25, cd = cols - 14, cv = cols - 4;
+	/* State 9 wide ("Changed" and two spaces), Size 11 ("1012 bytes" and a space before the date: at 10 it ran
+	   into the date, 10 Dec 2026), Date 10, Ver. the last 4; the name the rest */
+	short cn = 0, cs = cols - 34, cz = cols - 25, cd = cols - 14, cv = cols - 4;
 	int all_lit;
 	GRECT r;
 	if (flip) {

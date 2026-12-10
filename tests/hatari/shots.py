@@ -72,9 +72,18 @@ def main():
         time.sleep(10)
         away()
         # the first backup: a shot while it runs (the speed comes after two seconds of sending)
+        # a shot a second while it runs; the one kept is the last taken 2 s or more before its end and 4 s or more
+        # after its start (the speed and the time left shown): its length varies from run to run
         r.key("ctrl+b")
-        time.sleep(9)
-        out.append(("screenshot.png", r.shot("backing-up-raw")))
+        t0, taken = time.time(), []
+        while not jobs(r) and time.time() - t0 < 600:
+            time.sleep(1)
+            taken.append((time.time() - t0, r.shot("backing-up-%02d" % len(taken))))
+        ended = time.time() - t0
+        good = [p for t, p in taken if 4 <= t <= ended - 2]
+        if not good:
+            raise RuntimeError("the first backup ended in %.0f s: too soon for its shot" % ended)
+        out.append(("screenshot.png", good[-1]))
         wait_jobs(r, 1)
         time.sleep(4)
         # a week's changes, then Compare: the pane's marks, its first folder opened
