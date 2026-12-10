@@ -42,15 +42,73 @@ int fs_list(const char *dir, int (*fn)(void *u, const FSENT *e), void *u)
 	return dir_read(dir, DR_NOLINKS, to_scan, &t) < 0 ? -1 : 0;
 }
 
+/* a file kept open from one read (or write) to the next where fs_keep_open allows it: an Fseek far into a big
+   file follows its clusters from the start, so a read that opened the file each time cost more the further in
+   it was (a 13 MB file on the owner's Falcon: 136 ms between pieces at its start, 730 ms at 6 MB; 10 Dec
+   2026). One for reading, one for writing; each closed before anything else is done to its file */
+int fs_keep_open;
+
+typedef struct {
+	short h;		/* -1: none */
+	long pos;
+	char path[260];
+} KEPT;
+
+static KEPT kr = { -1, 0, "" }, kw = { -1, 0, "" };
+
+static void kept_close(KEPT *k)
+{
+	if (k->h >= 0)
+		Fclose(k->h);
+	k->h = -1;
+}
+
+void fs_close_all(void)
+{
+	kept_close(&kr);
+	kept_close(&kw);
+}
+
+/* the handle kept for path at off, or -1 (any other kept in k closed) */
+static short kept_at(KEPT *k, const char *path, long off)
+{
+	if (k->h >= 0 && k->pos == off && !strcmp(k->path, path))
+		return k->h;
+	kept_close(k);
+	return -1;
+}
+
+static void kept_keep(KEPT *k, const char *path, long h, long pos)
+{
+	if (fs_keep_open && strlen(path) < sizeof(k->path)) {
+		strcpy(k->path, path);
+		k->h = (short)h;
+		k->pos = pos;
+	} else
+		Fclose((short)h);
+}
+
 long fs_read(const char *path, long off, void *buf, long n)
 {
-	long h = Fopen(path, 0), r;
-	if (h < 0)
-		return h;
-	r = off ? Fseek(off, (short)h, 0) : 0;
-	if (r >= 0)
-		r = Fread((short)h, n, buf);
-	Fclose((short)h);
+	long h, r;
+	if (kw.h >= 0 && !strcmp(kw.path, path))
+		kept_close(&kw);	/* what was written, on the disk before it is read */
+	if ((h = kept_at(&kr, path, off)) >= 0) {
+		kr.h = -1;
+	} else {
+		if ((h = Fopen(path, 0)) < 0)
+			return h;
+		if (off && (r = Fseek(off, (short)h, 0)) < 0) {
+			Fclose((short)h);
+			return r;
+		}
+	}
+	r = Fread((short)h, n, buf);
+	if (r < 0) {
+		Fclose((short)h);
+		return r;
+	}
+	kept_keep(&kr, path, h, off + r);
 	return r;
 }
 
@@ -58,6 +116,8 @@ int fs_stat(const char *path, FSENT *e)
 {
 	void *old = Fgetdta();
 	long r;
+	if (kw.h >= 0 && !strcmp(kw.path, path))
+		kept_close(&kw);	/* its size and date as written: an open file's listing has its old ones */
 	Fsetdta(&dta);
 	r = Fsfirst(path, FA_RDONLY | FA_HIDDEN | FA_SYSTEM);
 	Fsetdta(old);
@@ -75,6 +135,7 @@ int fs_clear_archive(const char *path, long size, unsigned short date, unsigned 
 {
 	void *old = Fgetdta();
 	long r, a;
+	fs_close_all();
 	Fsetdta(&dta);
 	r = Fsfirst(path, FA_RDONLY | FA_HIDDEN | FA_SYSTEM);
 	Fsetdta(old);
@@ -88,27 +149,47 @@ int fs_clear_archive(const char *path, long size, unsigned short date, unsigned 
 	return a < 0 ? (int)a : 1;
 }
 
+/* path opened for writing at off (made anew at 0), the kept handle when it is there: the handle, < 0 an error */
+static long w_open(const char *path, long off)
+{
+	long h, r;
+	if (kr.h >= 0 && !strcmp(kr.path, path))
+		kept_close(&kr);
+	if (off && (h = kept_at(&kw, path, off)) >= 0) {
+		kw.h = -1;
+		return h;
+	}
+	kept_close(&kw);
+	if ((h = off ? Fopen(path, 1) : Fcreate(path, 0)) < 0)
+		return h;
+	if (off && (r = Fseek(off, (short)h, 0)) < 0) {
+		Fclose((short)h);
+		return r;
+	}
+	return h;
+}
+
 long fs_write(const char *path, long off, const void *buf, long n)
 {
-	long h = off ? Fopen(path, 1) : Fcreate(path, 0), r;
+	long h = w_open(path, off), r;
 	if (h < 0)
 		return h;
-	r = off ? Fseek(off, (short)h, 0) : 0;
-	if (r >= 0)
-		r = n ? Fwrite((short)h, n, buf) : 0;
-	Fclose((short)h);
+	r = n ? Fwrite((short)h, n, buf) : 0;
+	if (r < 0 || r != n) {
+		Fclose((short)h);
+		return r;
+	}
+	kept_keep(&kw, path, h, off + r);
 	return r;
 }
 
 long fs_write_dated(const char *path, long off, const void *buf, long n, unsigned short date, unsigned short time)
 {
-	long h = off ? Fopen(path, 1) : Fcreate(path, 0), r;
+	long h = w_open(path, off), r;
 	unsigned short dt[2];
 	if (h < 0)
 		return h;
-	r = off ? Fseek(off, (short)h, 0) : 0;
-	if (r >= 0)
-		r = n ? Fwrite((short)h, n, buf) : 0;
+	r = n ? Fwrite((short)h, n, buf) : 0;
 	dt[0] = time;
 	dt[1] = date;
 	Fdatime(dt, (short)h, 1);
@@ -139,6 +220,7 @@ int fs_mkdirs(const char *file)
 int fs_replace(const char *tmp, const char *dest)
 {
 	long r;
+	fs_close_all();
 	Fdelete(dest);
 	r = Frename(tmp, dest);
 	return r < 0 ? (int)r : 0;
@@ -147,8 +229,9 @@ int fs_replace(const char *tmp, const char *dest)
 int fs_settime(const char *path, unsigned short date, unsigned short time)
 {
 	unsigned short dt[2];
-	long h = Fopen(path, 0);
-	if (h < 0)
+	long h;
+	fs_close_all();
+	if ((h = Fopen(path, 0)) < 0)
 		return (int)h;
 	dt[0] = time;
 	dt[1] = date;
@@ -159,19 +242,25 @@ int fs_settime(const char *path, unsigned short date, unsigned short time)
 
 int fs_setattr(const char *path, unsigned char attr)
 {
-	long r = Fattrib(path, 1, attr & (FA_RDONLY | FA_HIDDEN | FA_SYSTEM));
+	long r;
+	fs_close_all();
+	r = Fattrib(path, 1, attr & (FA_RDONLY | FA_HIDDEN | FA_SYSTEM));
 	return r < 0 ? (int)r : 0;
 }
 
 int fs_remove(const char *path)
 {
-	long r = Fdelete(path);
+	long r;
+	fs_close_all();
+	r = Fdelete(path);
 	return r < 0 ? (int)r : 0;
 }
 
 int fs_rename(const char *from, const char *to)
 {
-	long r = Frename(from, to);
+	long r;
+	fs_close_all();
+	r = Frename(from, to);
 	return r < 0 ? (int)r : 0;
 }
 
@@ -183,7 +272,9 @@ int fs_mkdir(const char *dir)
 
 int fs_rmdir(const char *dir)
 {
-	long r = Ddelete(dir);
+	long r;
+	fs_close_all();
+	r = Ddelete(dir);
 	return r < 0 ? (int)r : 0;
 }
 

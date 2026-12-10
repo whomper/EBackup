@@ -280,6 +280,9 @@ static void settings(void)
 				started[i] = 1;
 	}
 	nf_on = nf_on || opt.natfeats;
+	/* under MiNT the accessory is a process of its own, and its files stay its own between events; on a
+	   single-tasking TOS they belong to whichever program runs, so each read opens and closes its file */
+	fs_keep_open = get_cookie(0x4D694E54L) != 0;	/* MiNT */
 }
 
 /* its memory ran out: more next boot (the guidelines, 2.1), said once */

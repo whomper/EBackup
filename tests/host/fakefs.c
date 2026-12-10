@@ -83,6 +83,13 @@ unsigned char fake_byte(const FAKEFILE *f, long at)
 const char *fake_change_path;
 int fake_change_at, fake_change_every, fake_reads;
 
+/* the host's files are opened afresh each time: keeping one open is the Atari's (atari/fs_tos.c) */
+int fs_keep_open;
+
+void fs_close_all(void)
+{
+}
+
 long fs_read(const char *path, long off, void *buf, long n)
 {
 	FAKEFILE *f = fake_find(path);
