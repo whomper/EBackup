@@ -128,6 +128,66 @@ static void ex_log(BACKUP *b, const char *url, long n, unsigned long t0, unsigne
 	conn_log("EBACKUP", " -- ", t, (long)strlen(t));
 }
 
+/* a piece sent with http_send (pipelined): its sending timed; its answer comes with ask_recv */
+static int ask_send(BACKUP *b, const char *url, const char *post, long post_len, unsigned long *t0,
+		    unsigned long *sent)
+{
+	HTTPREQ q;
+	char err[160];
+	memset(&q, 0, sizeof(q));
+	q.url = url;
+	q.flags = HTTP_ANY;
+	q.post = post;
+	q.post_len = post_len;
+	q.ctype = "application/octet-stream";
+	q.timeout_ms = 30000;
+	*t0 = pf_ms();
+	if (!http_send(&q, err, sizeof(err))) {
+		fail(b, conn_stop ? XE_STOPPED : XE_GATE, err);
+		return 0;
+	}
+	*sent = pf_ms();
+	return 1;
+}
+
+/* the answer to the piece in flight: its HTTP status, the answer in ans; -1 when none came (b->error set) */
+static int ask_recv(BACKUP *b, SBUF *ans)
+{
+	HTTPREQ q;
+	HTTPRESP rs;
+	char err[160], t[140];
+	unsigned long t1 = pf_ms(), end;
+	int ok;
+	memset(&q, 0, sizeof(q));
+	q.url = b->p_url;
+	q.flags = HTTP_ANY;
+	q.post = "";			/* (a POST's answer) */
+	q.timeout_ms = 30000;
+	sb_reset(ans);
+	b->pend = 0;
+	ok = http_recv(&q, ans, ANSWER_MAX, &rs, err, sizeof(err));
+	end = pf_ms();
+	/* the log's: sent in its own time, answered in the time waited for it here (the rest came meanwhile) */
+	b->ex_n++;
+	b->ex_gap += b->ex_end && b->p_t0 > b->ex_end ? b->p_t0 - b->ex_end : 0;
+	b->ex_send += b->p_sent - b->p_t0;
+	b->ex_answer += end - t1;
+	b->ex_end = end;
+	if (conn_logfile[0]) {
+		snprintf(t, sizeof(t), "put %ld (two in flight): sent in %lu, answer waited for %lu", b->p_n,
+			 b->p_sent - b->p_t0, end - t1);
+		conn_log("EBACKUP", " -- ", t, (long)strlen(t));
+	}
+	if (!ok) {
+		fail(b, conn_stop ? XE_STOPPED : XE_GATE, err);
+		return -1;
+	}
+	b->status = rs.status;
+	if (rs.status == 507)
+		return fail(b, XE_FULL, ans->s), -1;
+	return rs.status;
+}
+
 static int ask(BACKUP *b, const char *url, const char *post, long post_len, SBUF *ans)
 {
 	HTTPREQ q;
@@ -183,6 +243,11 @@ int bk_begin(BACKUP *b, const char *gate, unsigned short port, const char *atari
 		snprintf(b->base, sizeof(b->base), "http://%s:%u", gate, port);
 	else
 		str_copy(b->base, gate, sizeof(b->base));
+	b->pipe = port != 0;		/* (a drive's store answers at once: nothing to overlap) */
+	/* with two pieces in flight, a piece's whole in STinG's output buffer: the next is read while it goes
+	   (a namespace rig at 1 Mbit/s, 215 ms a read: 16 KB 77 KB/s, 32000 111 KB/s; 10 Dec 2026) */
+	if (b->pipe)
+		http_upload_buf = 32000;
 	str_copy(b->atari, atari, sizeof(b->atari));
 	str_copy(b->set, set, sizeof(b->set));
 	b->walk = *walk;
@@ -335,6 +400,67 @@ static void ahead_take(BACKUP *b, int take)
 	b->ahead_bad = 0;
 }
 
+/* the piece in flight's answer, as send_piece takes an answer: 1 taken, 0 its file to be sent again from its
+   start (the state set for it), -1 failed */
+static int piece_answer(BACKUP *b, SBUF *ans)
+{
+	SFILE *f = &b->scan.f[b->p_fi];
+	int st = ask_recv(b, ans);
+	if (st < 0)
+		return -1;
+	if (st == 409 || st == 422) {		/* the Gateway had it elsewhere, or the CRC differs: from its start */
+		if (b->tries >= 3)
+			return refused(b, ans);
+		b->tries++;
+		b->fi = b->p_fi;
+		b->off = 0;
+		b->crc = 0;
+		b->rd = b->io = 0;
+		b->have = 0;
+		b->state = XS_SEND;
+		return 0;
+	}
+	if (st != 200)
+		return refused(b, ans);
+	b->bytes_sent += b->p_n;
+	if (!b->p_last)
+		return 1;
+	if (!ans->s || strncmp(ans->s, "safe", 4))
+		return refused(b, ans);
+	b->files_sent++;
+	/* safe on the Gateway: only now the bit, where the file is as it was read */
+	if (b->clearbit && (f->attr & FA_ARCH) && fs_clear_archive(f->path, f->size, f->date, f->time) == 0)
+		b->bits_kept++;
+	return 1;
+}
+
+/* the piece read, sent at once, then the last one's answer read: one answer outstanding at most */
+static int send_piped(BACKUP *b, const char *q, long n, int last, SBUF *ans)
+{
+	unsigned long t0, sent;
+	long fi = b->fi;
+	int r;
+	if (!ask_send(b, q, n ? (const char *)b->buf : "", n, &t0, &sent))
+		return -1;
+	r = b->pend ? piece_answer(b, ans) : 1;		/* the last one's (b->p_*) */
+	b->p_last = (short)last;
+	b->p_fi = fi;
+	b->p_n = n;
+	b->p_t0 = t0;
+	b->p_sent = sent;
+	str_copy(b->p_url, q, sizeof(b->p_url));
+	b->pend = 1;
+	if (r < 0)
+		return -1;
+	if (r == 0)		/* this one was sent on the last one's footing: its answer read and let go */
+		return ask_recv(b, ans) < 0 ? -1 : 1;
+	if (!last)
+		b->off += n;
+	else
+		next_file(b);
+	return 1;
+}
+
 static int send_piece(BACKUP *b, SBUF *ans)
 {
 	SFILE *f = &b->scan.f[b->fi];
@@ -423,6 +549,8 @@ static int send_piece(BACKUP *b, SBUF *ans)
 		c[8] = 0;
 		url_add(q, QUERY, "crc", c);
 	}
+	if (b->pipe)
+		return send_piped(b, q, n, last, ans);
 	if (b->ahead && fs_keep_open && !strncmp(q, "http:", 5)) {
 		ahead_b = b;
 		ahead_from = b->off + n;
@@ -655,6 +783,12 @@ int bk_step(BACKUP *b)
 		r = send_piece(b, &ans);
 		break;
 	case XS_LIST:
+		if (b->pend) {			/* the last piece's answer first */
+			r = piece_answer(b, &ans);
+			if (r >= 0)
+				r = 1;
+			break;
+		}
 		r = send_list(b, &ans);
 		break;
 	case XS_COMMIT:
@@ -668,6 +802,11 @@ int bk_step(BACKUP *b)
 void bk_free(BACKUP *b)
 {
 	fs_close_all();		/* the file kept open from read to read */
+	if (b->pend) {
+		/* an answer never read (stopped, failed): its connection closed, not left for another request */
+		http_close_all();
+		b->pend = 0;
+	}
 	man_free(&b->man);
 	man_free(&b->safe);
 	scan_free(&b->scan);

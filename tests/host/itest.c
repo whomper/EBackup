@@ -447,7 +447,9 @@ int main(int argc, char **argv)
 		bk_free(&b);
 		CHECK(sent >= 1);
 		CHECK(backup(&b, "Resume", 1, 4096, 0) == 0);
-		CHECK(b.files_sent == 5 - sent);
+		/* (one more may be safe than counted: to the Gateway a piece goes before the last one's answer is read,
+		   and a file whose last piece went before the stop is safe there, its answer never read) */
+		CHECK(b.files_sent == 5 - sent || (b.pipe && b.files_sent == 4 - sent));
 		CHECK(same_bytes("Resume", b.version, "C:\\DOCS\\BUDGET.XLS"));
 		bk_free(&b);
 	}
