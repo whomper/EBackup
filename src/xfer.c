@@ -550,6 +550,7 @@ int bk_step(BACKUP *b)
 
 void bk_free(BACKUP *b)
 {
+	fs_close_all();		/* the file kept open from read to read */
 	man_free(&b->man);
 	man_free(&b->safe);
 	scan_free(&b->scan);

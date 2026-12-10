@@ -45,9 +45,13 @@ typedef struct {
    entries, "." and ".." and the volume label left out, each to fn (which
    gives 0 to go on). 0, or < 0 when the folder can't be read */
 int fs_list(const char *dir, int (*fn)(void *u, const FSENT *e), void *u);
-/* n bytes of path from off into buf, the file opened, read and closed in
-   the one call (no file open across an event call): the bytes read (fewer
-   at its end), < 0 when it can't be read */
+/* n bytes of path from off into buf: the bytes read (fewer at its end), < 0 when it can't be read. The file is
+   opened, read and closed in the one call, unless fs_keep_open: then it is kept open after it, and the next
+   read on from there reads on (no seek), and the same for fs_write; fs_close_all closes them, and every other
+   fs_ call closes what it needs to. A program sets fs_keep_open; an accessory on a single-tasking TOS must not
+   (its files belong to whichever program runs, and are gone when it ends) */
+extern int fs_keep_open;
+void fs_close_all(void);
 long fs_read(const char *path, long off, void *buf, long n);
 /* Restore's: n bytes into path at off, the file made at off 0 and opened,
    written and closed in the one call: the bytes written, < 0 an error */

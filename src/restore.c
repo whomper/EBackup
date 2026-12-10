@@ -225,6 +225,7 @@ int rs_step(RESTORE *r)
 
 void rs_free(RESTORE *r)
 {
+	fs_close_all();		/* a file kept open from write to write (a restore stopped half way) */
 	while (r->pool) {
 		void **b = r->pool;
 		r->pool = *b;
