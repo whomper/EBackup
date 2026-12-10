@@ -34,6 +34,15 @@ def palette(src, dst):
     im.quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).save(dst, optimize=True)
 
 
+def status_reach(png):
+    """how far right the status line's text reaches, in pixels"""
+    from PIL import Image
+    im = Image.open(png).convert("L")
+    w, h = im.size
+    xs = [x for x in range(w - 40) for y in range(h - 32, h - 12) if im.getpixel((x, y)) < 80]
+    return max(xs) if xs else 0
+
+
 def jobs(r):
     return [l for l in r.console().splitlines() if l.startswith("EBACKUP job ")]
 
@@ -72,18 +81,18 @@ def main():
         time.sleep(10)
         away()
         # the first backup: a shot while it runs (the speed comes after two seconds of sending)
-        # a shot a second while it runs; the one kept is the middle one of those 4 s or more after its start (the
-        # speed and the time left shown) and 2 s or more before its end (the list and the commit): its length varies
+        # a shot a second while it runs; the one kept is the last but one of those that show the sending (the
+        # name, %, time left and speed reach past the middle of the status line; the list and the commit after
+        # it show only the set's name): how long the sending lasts varies from run to run
         r.key("ctrl+b")
         t0, taken = time.time(), []
         while not jobs(r) and time.time() - t0 < 600:
             time.sleep(1)
-            taken.append((time.time() - t0, r.shot("backing-up-%02d" % len(taken))))
-        ended = time.time() - t0
-        good = [p for t, p in taken if 4 <= t <= ended - 2]
+            taken.append(r.shot("backing-up-%02d" % len(taken)))
+        good = [p for p in taken if status_reach(p) > 400]
         if not good:
-            raise RuntimeError("the first backup ended in %.0f s: too soon for its shot" % ended)
-        out.append(("screenshot.png", good[len(good) // 2]))
+            raise RuntimeError("no shot of the first backup's sending")
+        out.append(("screenshot.png", good[-2] if len(good) > 1 else good[-1]))
         wait_jobs(r, 1)
         time.sleep(4)
         # a week's changes, then Compare: the pane's marks, its first folder opened
