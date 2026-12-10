@@ -281,10 +281,11 @@ static void put_fmt(SBUF *b, const char *note, const char *key, const char *fmt,
 	put_str(b, note, key, val);
 }
 
-static void build(SBUF *b)
+static void build_set(SBUF *b, short i);
+
+/* the options' part of EBACKUP.INF */
+static void build_options(SBUF *b)
 {
-	short i, j;
-	char w[24];
 	sb_adds(b, "; EBackup settings, written by EBACKUP.PRG. Lines starting with ; are notes.\r\n"
 		   "; Most of these are set in Options > Settings; see EBACKUP.HYP (Help).\r\n"
 		   "; 1 means on, 0 means off.\r\n\r\n[OPTIONS]\r\n\r\n");
@@ -316,8 +317,15 @@ static void build(SBUF *b)
 	put_fmt(b, "the sets pane's width, in pixels", "PANES", "%d", opt.pane_w);
 	put_fmt(b, "text font: its name (System = the system font), size in points (system font: 0, 8 small, 16 large)",
 		"FONT", "%s,%d", opt.font_name[0] ? opt.font_name : "System", opt.font_pt);
-	for (i = 0; i < nsets; i++) {
-		const BSET *s = sets[i];
+}
+
+/* a set's part */
+static void build_set(SBUF *b, short i)
+{
+	const BSET *s = sets[i];
+	short j;
+	char w[24];
+	{
 		sb_adds(b, "; one [SET] part per backup set, up to 16; Backup > New set... makes one\r\n[SET]\r\n\r\n");
 		put_str(b, "the set's name", "NAME", s->name);
 		for (j = 0; j < s->nfolder; j++)
@@ -333,6 +341,14 @@ static void build(SBUF *b)
 			put_str(b, "its last backup, which the schedule counts from (written by EBackup)", "LAST", t);
 		}
 	}
+}
+
+static void build(SBUF *b)
+{
+	short i;
+	build_options(b);
+	for (i = 0; i < nsets; i++)
+		build_set(b, i);
 }
 
 /* the sum of what EBACKUP.INF keeps (EFTP's way: h * 33 by a shift and an add, no multiply) */
@@ -401,14 +417,16 @@ static void settings_sum(unsigned long *sum, long *len)
 	*len = sum_n;
 }
 
-/* store_save_step's file, between its two turns (-1: none open) */
+/* store_save_step's file, between its turns (-1: none open), and the text as it is made: the options in a
+   turn, then two sets a turn (an 8 MHz ST took 110-125 ms for six sets in one turn, 10 Dec 2026) */
 static int step_h = -1;
 static unsigned long step_sum;
 static long step_len;
+static SBUF step_b;
+static short step_set = -1;		/* the next set to add; -1: nothing being made */
 
 int store_save_step(void)
 {
-	SBUF b;
 	long w, len;
 	if (step_h >= 0) {
 		/* the second turn: closed, and renamed over EBACKUP.INF */
@@ -420,19 +438,30 @@ int store_save_step(void)
 		}
 		return 0;
 	}
-	settings_sum(&step_sum, &step_len);
-	if (step_len == saved_len && step_sum == saved_sum)
-		return 0;
-	sb_init(&b);
-	build(&b);
-	if (!b.s || (step_h = pf_wopen(inf_path)) < 0) {
-		sb_free(&b);
+	if (step_set < 0) {
+		settings_sum(&step_sum, &step_len);
+		if (step_len == saved_len && step_sum == saved_sum)
+			return 0;
+		sb_init(&step_b);
+		build_options(&step_b);
+		step_set = 0;
+		return 1;
+	}
+	if (step_set < nsets) {
+		build_set(&step_b, step_set++);
+		if (step_set < nsets)
+			build_set(&step_b, step_set++);
+		return 1;
+	}
+	step_set = -1;
+	if (!step_b.s || (step_h = pf_wopen(inf_path)) < 0) {
+		sb_free(&step_b);
 		step_h = -1;
 		return 0;
 	}
-	len = b.len;
-	w = pf_wwrite(step_h, b.s, len);
-	sb_free(&b);
+	len = step_b.len;
+	w = pf_wwrite(step_h, step_b.s, len);
+	sb_free(&step_b);
 	if (w != len) {
 		pf_wclose(step_h, inf_path, 0);
 		step_h = -1;
@@ -447,6 +476,10 @@ int store_save(void)
 	unsigned long sum;
 	long len;
 	int r;
+	if (step_set >= 0) {
+		sb_free(&step_b);	/* a save in turns, not yet written: this one writes all */
+		step_set = -1;
+	}
 	if (step_h >= 0)
 		store_save_step();	/* a save in turns: finished first */
 	settings_sum(&sum, &len);

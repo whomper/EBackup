@@ -169,6 +169,7 @@ def main():
         n = 5
         for name, case in (("Disk", "typical"), ("Heavy", "heavy"))[: 1 if r.st else 2]:
             root = os.path.join(r.hd, "DISK" if case == "typical" else "HEAVY")
+            time.sleep(5)       # the turns after the backup before it, as below
             r.act("the next set (%s)" % name, speed.KEY, lambda: r.key("Down"))
             r.act("Back up now to the drive: the corpus, %s (%s)" % (case, corpus.summary(root).split(",")[0]),
                   speed.KEY, lambda: r.key("ctrl+b"), job=True, moving=True)
@@ -177,6 +178,9 @@ def main():
             if not line or " r=0 " not in line:
                 print("FAIL  the corpus's %s backup didn't end well: %s" % (case, line))
             corpus.change(root, case)
+            # the turns after a backup (the INF saved, the counts, the Gateway's line) done first: a key in a
+            # long turn can lose its Control on TOS 1.04, and ^B came as a plain b (10 Dec 2026)
+            time.sleep(5)
             r.act("Back up now to the drive: the corpus, %s, a week's changes" % case, speed.KEY,
                   lambda: r.key("ctrl+b"), job=True, moving=True)
             n += 1
