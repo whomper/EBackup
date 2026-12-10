@@ -22,13 +22,14 @@
 
 #define MAXV 99			/* versions listed (Keep up to 99) */
 #define VROWS 8			/* rows shown at once */
-#define DW 44			/* the dialog's width, characters */
+#define DW 51			/* the dialog's width, characters: a row (DW - 7) holds the longest, "10.12.26 08:05
+				   1016 bytes  on the Atari now", 44 (at 44 wide the mark was cut, 10 Dec 2026) */
 
 typedef struct {
 	char version[24];
 	long size;
 	unsigned short date, time;	/* a file's (its history) */
-	char text[DW];
+	char text[DW - 6];		/* a row, as listed */
 } VROW;
 
 static VROW *vr;
@@ -84,11 +85,11 @@ static short read_versions(char *s, int file, const FSENT *now)
 		VROW *r = &vr[nv];
 		if (nl)
 			*nl = 0;
+		/* each field cut off before the next is looked for: looked for all first, every one found the
+		   first tab, and a file's date and time were its size ("on the Atari now" never shown, 10 Dec 2026) */
 		f[0] = s;
 		for (k = 1; k < 5; k++)
-			f[k] = f[k - 1] ? strchr(f[k - 1], '\t') : 0;
-		for (k = 1; k < 5; k++)
-			if (f[k])
+			if ((f[k] = f[k - 1] ? strchr(f[k - 1], '\t') : 0))
 				*f[k]++ = 0;
 		if (f[1]) {
 			str_copy(r->version, f[0], sizeof(r->version));
@@ -107,6 +108,11 @@ static short read_versions(char *s, int file, const FSENT *now)
 			    r->time == now->time) {
 				str_copy(r->text + strlen(r->text), "  on the Atari now", sizeof(r->text) - strlen(r->text));
 				marked = 1;
+			}
+			if (nf_on) {
+				char d[80];	/* for the rigs (NATFEATS=1 alone): the row as listed */
+				snprintf(d, sizeof(d), "EBACKUP vrow %s\n", r->text);
+				nf_debug(d);
 			}
 			nv++;
 		}
