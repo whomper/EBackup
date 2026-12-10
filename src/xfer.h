@@ -95,6 +95,14 @@ typedef struct {
 	   answer, and between one exchange and the next (reading, the CRC, GEM's turns), and how many */
 	unsigned long ex_send, ex_answer, ex_gap, ex_end;
 	long ex_n;
+	/* two pieces in flight (common's http_send, http_recv): to the Gateway, a piece is sent before the last one's
+	   answer is read, so the next piece is read while the network carries this one */
+	short pipe;			/* on: the Gateway's (not a drive's) */
+	short pend;			/* a piece sent whose answer is still to read */
+	short p_last;			/* it was its file's last */
+	long p_fi, p_n;			/* its file (scan.f[]) and its length */
+	unsigned long p_t0, p_sent;	/* when its sending began and ended */
+	char p_url[2048];		/* its request (http_recv finds its connection by it) */
 	char why[160];			/* its words, or http.c's */
 } BACKUP;
 
