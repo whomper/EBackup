@@ -202,12 +202,29 @@ def main():
             open(os.path.join(docs, "NOTES.DOC"), "rb").read() == b"notes " * 168 + b"note" + b"more"
         check(line and line.startswith("EBACKUP job restore") and f.get("r") == "0" and f.get("done") == "1" and back,
               "^R on the deleted NOTES.DOC, Return: back as backed up (%s)" % line)
+        # its versions again, now it is back: the newest is the file on the Atari ("on the Atari now", which a
+        # line's fields read wrongly never showed, 10 Dec 2026); Esc leaves the dialog
+        start = len(r.console())
+        r.key("ctrl+r")
+        time.sleep(15)
+        r.shot("8b-versions-again")
+        vrows = [l for l in r.console()[start:].splitlines() if l.startswith("EBACKUP vrow ")]
+        check(len(vrows) == 2 and vrows[0].endswith("on the Atari now") and "1016 bytes" in vrows[0] and
+              not vrows[1].endswith("on the Atari now"),
+              "^R on NOTES.DOC once more: 2 versions, the newest on the Atari now (%s)" % vrows)
+        r.key("Escape")
+        time.sleep(3)
 
         r.key("Tab")
         time.sleep(1)
         r.key("ctrl+r")
         time.sleep(15)
         r.shot("9-set-versions")
+        # the set's versions: each with its bytes (5 files of some 1 KB), not its count of files
+        vrows = [l for l in r.console().splitlines() if l.startswith("EBACKUP vrow ")][-2:]
+        check(len(vrows) == 2 and all(re.search(r"\d+ (KB|bytes)$", v) for v in vrows) and
+              not any(re.search(r" [45] bytes$", v) for v in vrows),
+              "^R on the set: 2 versions, each with its bytes (%s)" % vrows)
         r.key("Return")
         time.sleep(15)
         r.shot("10-asked")
