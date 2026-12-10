@@ -30,6 +30,7 @@ static unsigned long started;
 static BSET *job_set;
 static short acc_job;			/* the backup running is EBACKUP.ACC's: its EB_STATE drives the line */
 static unsigned long status_at;	/* the status line last drawn during a job (status_due) */
+static short status_owed;		/* a step took its slice: the status line in the next turn */
 
 /* the folders of a set, as the walk takes them */
 static const char *roots[MAXFOLDER];
@@ -722,6 +723,7 @@ static void r_step(void)
 void job_step(void)
 {
 	int r;
+	unsigned long t0;
 	if (!running)
 		return;
 	if (acc_job) {
@@ -738,9 +740,20 @@ void job_step(void)
 		r_step();
 		return;
 	}
+	if (status_owed) {
+		status_owed = 0;
+		progress();
+		return;
+	}
+	t0 = pf_ms();
 	r = bk_step(&job);
 	if (r > 0) {
-		progress();
+		/* the status line costs a Falcon 25-35 ms: after a step that took its slice it waits for a turn of
+		   its own (the corpus's first backups had turns of 55 ms, 10 Dec 2026) */
+		if (pf_ms() - t0 < eb_slice_ms)
+			progress();
+		else
+			status_owed = 1;
 		return;
 	}
 	finished(r);
