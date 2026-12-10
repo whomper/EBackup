@@ -203,7 +203,12 @@ dist: all help
 clean:
 	rm -rf $(OBJDIR) binary dist
 
-.PHONY: all test itest gatetest clean icons aranym help dist
+# make shots: the showcase pictures (the guidelines' 1.5) taken again in Hatari, the reference configuration,
+# and copied to docs/ (tests/hatari/shots.py); they go to the branch shots for approval, never straight to main
+shots: binary/ebackup.prg
+	python3 tests/hatari/shots.py $(OBJDIR)/shots --keep
+
+.PHONY: all test itest gatetest clean icons aranym help dist shots
 
 # the help file for ST-Guide and HypView, from docs/GUIDE.md, with the family's front page (guidelines 4.3,
 # common/tools/helpfront.py, from docs/front.json); needs hcp (common/tools/build-hcp.sh builds it):

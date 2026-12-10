@@ -12,7 +12,7 @@ backed up to a folder on the drive, C:\\BACKUP, as the set "Home disk":
   2. compare.png      after a week's changes, Compare: DOCS\\NOTES opened, its files marked Changed, Same or
                       Deleted, with their sizes, dates and versions
 
-    shots.py WORK [--nvdi]        the pictures in WORK/shots, and copied to docs/ (only with --keep)
+    shots.py WORK [--keep]        the pictures in WORK/shots, and copied to docs/ with --keep (make shots)
 """
 import os
 import shutil
