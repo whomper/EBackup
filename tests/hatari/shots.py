@@ -7,10 +7,11 @@ palette PNGs, the window filling most of the screen, the pointer off to the side
 
 The content is tests/corpus.py's typical case (made up: every name and byte made by the script), in C:\\HOME,
 backed up to a folder on the drive, C:\\BACKUP, as the set "Home disk":
-  1. screenshot.png   a backup running: the status line with the file, the per cent, the time left and the
-                      speed, the family's bar under it
-  2. compare.png      after a week's changes, Compare: DOCS\\NOTES opened, its files marked Changed, Same or
-                      Deleted, with their sizes, dates and versions
+  1. compare.png      after three weeks backed up and a fourth's changes, Compare: DOCS\\NOTES opened, its
+                      files marked Changed, Same or Deleted, with their sizes, dates and versions
+  2. restore.png      Restore... on MISC\\OVIM9.CFG: its three versions on the drive, a minute apart, the newest
+                      on the Atari now, To its place or To a folder (a running backup leaves the files pane
+                      empty, so it isn't one of them)
 
     shots.py WORK [--keep]        the pictures in WORK/shots, and copied to docs/ with --keep (make shots)
 """
@@ -34,13 +35,7 @@ def palette(src, dst):
     im.quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).save(dst, optimize=True)
 
 
-def status_reach(png):
-    """how far right the status line's text reaches, in pixels"""
-    from PIL import Image
-    im = Image.open(png).convert("L")
-    w, h = im.size
-    xs = [x for x in range(w - 40) for y in range(h - 32, h - 12) if im.getpixel((x, y)) < 80]
-    return max(xs) if xs else 0
+RESTORE_FILE = "OVIM9.CFG"     # in MISC: three versions of three sizes, the newest the file on the Atari now
 
 
 def jobs(r):
@@ -80,25 +75,19 @@ def main():
         r.start("C:\\EBACKUP\\EBACKUP.PRG", ready="", boot=300)
         time.sleep(10)
         away()
-        # the first backup: a shot while it runs (the speed comes after two seconds of sending)
-        # a shot a second while it runs; the one kept is the last but one of those that show the sending (the
-        # name, %, time left and speed reach past the middle of the status line; the list and the commit after
-        # it show only the set's name): how long the sending lasts varies from run to run
+        # three weeks backed up: the first backup, then two weeks' changes, each backed up (versions to choose from)
         r.key("ctrl+b")
-        t0, taken = time.time(), []
-        while not jobs(r) and time.time() - t0 < 600:
-            time.sleep(1)
-            taken.append(r.shot("backing-up-%02d" % len(taken)))
-        good = [p for p in taken if status_reach(p) > 400]
-        if not good:
-            raise RuntimeError("no shot of the first backup's sending")
-        out.append(("screenshot.png", good[-2] if len(good) > 1 else good[-1]))
         wait_jobs(r, 1)
+        for k in (2, 3):
+            time.sleep(61)      # a minute apart: the versions' times differ
+            corpus.change(home, "typical")
+            r.key("ctrl+b")
+            wait_jobs(r, k)
         time.sleep(4)
-        # a week's changes, then Compare: the pane's marks, its first folder opened
+        # a fourth week's changes, then Compare: the pane's marks, DOCS\NOTES opened
         corpus.change(home, "typical")
         r.key("ctrl+d")
-        wait_jobs(r, 2)
+        wait_jobs(r, 4)
         time.sleep(8)
         # the files pane: DOCS, then its NOTES opened (.., LETTERS, NEW, NOTES), the files' rows marked
         for k in ("Tab", "Down", "Return", "Down", "Down", "Down", "Return"):
@@ -107,6 +96,31 @@ def main():
         time.sleep(3)
         away()
         out.append(("compare.png", r.shot("compare-raw")))
+        # Restore... on MISC\\OVIM9.CFG, changed in each of the first weeks: 99, 334 and 637 bytes, the newest
+        # the file on the Atari now. Up twice (Backspace) to the set's top, MISC its third folder (DOCS, GAMES,
+        # MISC); its row found in the rows the pane drew (NATFEATS=1), the first Down choosing the first
+        for k in ("BackSpace", "BackSpace", "Home", "Down", "Down"):
+            r.key(k)
+            time.sleep(2)
+        start = len(r.console())
+        r.key("Return")
+        time.sleep(5)
+        drawn = []
+        for l in r.console()[start:].splitlines():
+            if l.startswith("EBACKUP row "):
+                name = l[len("EBACKUP row "):].split("|")[0]
+                if name in drawn:
+                    break
+                drawn.append(name)
+        if RESTORE_FILE not in drawn:
+            raise RuntimeError("%s isn't among the rows drawn: %s" % (RESTORE_FILE, drawn))
+        for _ in range(drawn.index(RESTORE_FILE) + 1):
+            r.key("Down")
+            time.sleep(1)
+        r.key("ctrl+r")
+        time.sleep(6)
+        away()
+        out.append(("restore.png", r.shot("restore-raw")))
     finally:
         r.stop()
         r.m.stop()

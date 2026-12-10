@@ -23,9 +23,9 @@ home, with no floppies and no second hard disk, and any day's copy of a file com
 - **Looks and works like the rest of AERA:** the family's window, keys and menus, a progress bar with the time
   left, and the guide on the Help key.
 
-![EBackup on a Falcon in 640x480 with 256 colours: a set backed up to a drive, the status line with the file, 93 per cent, the time left and 264 KB/s over the progress bar](docs/screenshot.png)
+![EBackup on a Falcon in 640x480 with 256 colours: the backup sets on the left, a set compared with its last backup on the right, its files marked Same, Changed or Deleted with their sizes, dates and versions](docs/compare.png)
 
-![The same set compared after a week's changes: its files marked Same or Changed, with their sizes, dates and versions](docs/compare.png)
+![Restore on one file: its three versions, a minute apart and each of its own size, the newest the file on the Atari now, to its place or to a folder](docs/restore.png)
 
 ## Getting started
 
