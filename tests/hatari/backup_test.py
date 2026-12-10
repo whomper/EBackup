@@ -118,7 +118,7 @@ def main():
             os.makedirs(os.path.join(r.hd, "BACKUP"))
         docs = os.path.join(r.hd, "DOCS")
         os.makedirs(os.path.join(docs, "SUB"))
-        data = {"BUDGET.XLS": os.urandom(40000), "NOTES.DOC": b"notes " * 200, "EMPTY.TXT": b"",
+        data = {"BUDGET.XLS": os.urandom(40000), "NOTES.DOC": b"notes " * 168 + b"note", "EMPTY.TXT": b"",
                 os.path.join("SUB", "LETTER.TXT"): b"Dear ST,\r\n" * 50, "OLD.BAK": b"left out"}
         for n, d in data.items():
             with open(os.path.join(docs, n), "wb") as f:
@@ -149,6 +149,12 @@ def main():
         f = fields(line or "")
         check(line and f.get("r") == "0" and f.get("same") == "4" and f.get("new") == "0" and f.get("changed") == "0",
               "^D, Compare: every file Same (%s)" % line)
+        # NOTES.DOC is 1012 bytes: "1012 bytes" fills the Size column, and the date must stay apart from it (it
+        # ran into the date at 10 wide, 10 Dec 2026)
+        time.sleep(6)
+        rows = [l for l in r.console().splitlines() if l.startswith("EBACKUP row NOTES.DOC|")]
+        check(rows and re.search(r"1012 bytes +\d\d\.\d\d\.\d\d", rows[-1]) is not None,
+              "the Compare pane's NOTES.DOC: its size and date apart (%s)" % (rows[-1] if rows else "no row"))
 
         with open(os.path.join(docs, "NOTES.DOC"), "ab") as fh:
             fh.write(b"more")
@@ -170,7 +176,7 @@ def main():
         check(len(vs) == 2, "the %s keeps 2 versions (%s)" % ("folder" if local else "Gateway", vs))
         if local:
             old = os.path.join(r.hd, "BACKUP", "DOCUMENT", "V", "00000001", "C", "DOCS", "NOTES.DOC")
-            check(os.path.isfile(old) and open(old, "rb").read() == b"notes " * 200,
+            check(os.path.isfile(old) and open(old, "rb").read() == b"notes " * 168 + b"note",
                   "the folder: NOTES.DOC's first copy moved into V\\00000001")
         os.remove(os.path.join(docs, "NOTES.DOC"))
         with open(os.path.join(docs, "BUDGET.XLS"), "wb") as fh:
@@ -193,7 +199,7 @@ def main():
         r.shot("8-restored")
         f = fields(line or "")
         back = os.path.exists(os.path.join(docs, "NOTES.DOC")) and \
-            open(os.path.join(docs, "NOTES.DOC"), "rb").read() == b"notes " * 200 + b"more"
+            open(os.path.join(docs, "NOTES.DOC"), "rb").read() == b"notes " * 168 + b"note" + b"more"
         check(line and line.startswith("EBACKUP job restore") and f.get("r") == "0" and f.get("done") == "1" and back,
               "^R on the deleted NOTES.DOC, Return: back as backed up (%s)" % line)
 

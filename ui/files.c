@@ -364,8 +364,9 @@ static void draw(WIN *w, GRECT *clip)
 {
 	long i, end;
 	short x0 = win_x0(w), cols = win_cols(w);
-	/* State 10 wide, Size 10 ("385 bytes" and a space before the date), Date 10, Ver. the last 4 */
-	short cn = 0, cs = cols - 34, cz = cols - 24, cd = cols - 14, cv = cols - 4;
+	/* State 8 wide ("Changed" and a space), Size 11 ("1012 bytes" and a space before the date: at 10 it ran
+	   into the date, 10 Dec 2026), Date 10, Ver. the last 4; the name the rest */
+	short cn = 0, cs = cols - 33, cz = cols - 25, cd = cols - 14, cv = cols - 4;
 	int all_lit;
 	GRECT r;
 	if (flip) {
@@ -498,6 +499,12 @@ static void draw(WIN *w, GRECT *clip)
 					}
 				} else {
 					text_at(x0 + cs * cw, y, line, at < n ? at : n, cols - cs, fl | TX_LTR);
+				}
+				if (nf_on) {
+					/* for the rigs (NATFEATS=1 alone): the row as drawn after the name */
+					char d[100];
+					snprintf(d, sizeof(d), "EBACKUP row %s|%.*s\n", e->name, at < n ? at : n, line);
+					nf_debug(d);
 				}
 			} else {
 				text_at(x0 + cs * cw, y, t, (long)strlen(t), cols - cs, fl | TX_LTR);
