@@ -64,7 +64,8 @@ can share one Gateway.
 
 The info line at the top of the window says whether the Gateway
 answers, how many sets there are, and how much they hold on the
-Gateway.
+Gateway: "Gateway: 192.168.1.x, connected · 3 sets · 412 MB on the
+Gateway".
 
 ## Backing up to a drive
 
@@ -79,6 +80,9 @@ the version before (`V\00000003`), so each version takes only the room
 of what changed, on any disk, FAT included. **Keep up to N versions**
 holds here as on the Gateway.
 
+With no Gateway set in **Settings**, the info line reads " 3 sets ·
+backed up to drives".
+
 EBackup never backs up its own backup folder, even when it is inside a
 folder of the set. A drive keeps the names DOS gives files (8 letters,
 a dot and 3): under MiNT, a file with a longer name on a disk that has
@@ -87,7 +91,7 @@ them can't be backed up to a FAT drive.
 ## Backup sets
 
 A backup set is what is backed up together: up to 8 folders, the files
-to leave out, and when. **Backup > New set...** (^N) makes one,
+to leave out, and when. EBackup keeps up to 16 sets. **Backup > New set...** (^N) makes one,
 **Edit set...** (^I) changes the chosen one, **Delete set...** (Del)
 removes it from the list; its backups stay where they are.
 
@@ -100,7 +104,8 @@ removes it from the list; its backups stay where they are.
 - **Back up to**: **the Gateway**, or **a folder** on a drive (see
   [Backing up to a drive](#backing-up-to-a-drive)).
 - **When**: **By hand**, **Daily at** a time, **Every** so many hours,
-  or **At start** (when the Atari or EBackup starts). The accessory
+  or **At start** (when the Atari or EBackup starts); a time is from
+  00:00 to 23:59, every 1 to 99 hours. The accessory
   keeps the times (see [The accessory](#the-accessory)); while EBackup
   is open, and on a 1 MB ST, EBackup keeps them itself. A time missed
   while the Atari was off is made up soon after it starts again.
@@ -109,8 +114,10 @@ removes it from the list; its backups stay where they are.
 
 Choose a set on the left and **Back up now** (^B). EBackup looks
 through the set's folders, sends what changed, and says how it went in
-the status line: "Backed up Documents: 14 files, 2.3 MB". The progress
-bar and the time left show while it runs. **Stop** (Undo) stops it;
+the status line: "Backed up Documents: 14 files, 2.3 MB". While it runs,
+the status line shows the file, how far it is, the time left and the
+speed, "Backing up Documents: BUDGET.XLS · 62% · 1 min left · 41 KB/s",
+with the progress bar. **Stop** (Undo) stops it;
 what was sent is kept, and the next backup goes on from there.
 
 A file is sent when:
@@ -173,11 +180,13 @@ beside its last backup, a folder at a time, on the right. Each file is:
 
 A folder says how many in it are not the same. Double click a folder
 (or Return) to open it, `..` or Backspace to go up. **Ver.** is how many
-versions on the Gateway have the file.
+versions of the backup (on the Gateway or in the drive's folder) have
+the file.
 
 ## Restore
 
-**Restore...** (^R) brings files back from the Gateway:
+**Restore...** (^R) brings files back from the set's backups, on the
+Gateway or in its folder on a drive:
 
 - from the right pane, after a Compare: the files and folders selected
   there (Shift or Control adds to a selection, ^A selects all; a double
@@ -197,7 +206,8 @@ When a file is there already, EBackup asks: **Replace**, **Skip**
 (the default) or **Cancel** (**Settings > Backup > Ask before restoring
 over a file**). A restored file has the date and attributes it was
 backed up with, and each file is checked on arrival: a file that came
-back different from the one backed up is not written.
+back different from the one backed up is not written. While it runs,
+the status line reads "Restoring Documents: BUDGET.XLS · 40% · 41 KB/s".
 
 ## Settings
 
@@ -220,7 +230,19 @@ is installed. The menus, dialogs and buttons keep the system font.
 finding out what went wrong. Each backup and restore ends with a line of
 its time and speed.
 
+## The menus
+
+- **EBackup**: About EBackup...
+- **File**: Quit (^Q)
+- **Edit**: Select all (^A)
+- **Backup**: Back up now (^B), Compare (^D), Restore... (^R), Stop
+  (Undo); New set... (^N), Edit set... (^I), Delete set... (Del)
+- **Options**: Settings... (^,), Font...; Write a log
+- **Help**: EBackup help (Help), Keys...
+
 ## Keys
+
+**Help > Keys...** shows them too.
 
 | Key            | What it does                                  |
 |----------------|-----------------------------------------------|
@@ -232,7 +254,7 @@ its time and speed.
 | ^I             | Edit set...                                   |
 | Del            | Delete set...                                 |
 | ^A             | Select all                                    |
-| Return         | Compare a set, open a folder                  |
+| Return, double click | Compare a set, open a folder            |
 | Backspace      | The folder up                                 |
 | Tab            | The other pane                                |
 | Insert         | The row's menu                                |
@@ -253,23 +275,43 @@ compared file gives its menu.
 - **"The Gateway's disk is full."**: the backup stopped; what was sent
   is kept. Lower **Keep up to N versions**, or give the backups a
   bigger disk.
-- **"The Gateway refused the backup"**: its words follow; a file name
-  the Gateway can't keep, for instance.
+- **"The Gateway refused the backup"** (or **"the restore"**): its words
+  follow; a file name the Gateway can't keep, for instance.
+- **"Documents isn't on the Gateway yet."** (or **"isn't in D:\BACKUP\
+  yet."**): Compare or Restore on a set that was never backed up; back
+  it up first.
 - **"D:\BACKUP\ can't be reached: is the disk in?"**: a set backed up
   to a drive, and the drive or its folder isn't there (a card out, a
   partition not mounted).
 - **"The disk D: is full."**: the backup to a drive stopped; what was
   sent is kept.
+- **"D:\BACKUP\ refused the backup"** (or **"the restore"**): its words
+  follow; the folder is locked or its disk refused a write.
 - **"Not enough memory for this set's list of files."**: the set has
   more files than fit; split it into two sets.
 - **"The Atari's disk refused to write"**: the disk is full or locked,
   during a restore.
+- **"A file came back different from the one backed up: it was not
+  written."**: a restored file didn't match its backup's check; the
+  file on the Atari is left as it was. Try again, or another version.
 - **"E-Backup has no sets yet: make one in EBackup."**: the accessory
   has nothing to back up; make a set in EBackup.
 - **"EBACKUP.PRG isn't where it was."**: the program was moved; start
   it once from its new place, and **Open EBackup** finds it again.
 - **"Couldn't start EBackup."**: the system wouldn't start it; start it
   from the desktop.
+- **"EBACKUP.PRG is for the FireBee."** (or **"for the ST, TT and
+  Falcon"**, and the same for `EBACKUP.ACC`): the other package's file;
+  install the package for your Atari (see [Installing](#installing)).
+- **"EBackup can't open its screen: the VDI has no memory for it."**:
+  the accessories hold the memory; load fewer, or add memory.
+- **"EBackup has crashed"**: what happened is in `CRASH.LOG`, in
+  EBackup's folder; it helps to send it with a report.
+- The set's dialog and **Settings** say what they need: "The set needs
+  a name.", "Choose the folder to back up to.", "A set has up to 8
+  folders.", "There are 16 sets already.", "A time from 00:00 to
+  23:59.", "Every 1 to 99 hours.", "Keep 1 to 99 versions.", "The port
+  is a number from 1 to 65535."
 
 ## EBACKUP.INF
 
