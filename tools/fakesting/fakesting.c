@@ -116,7 +116,7 @@ static long tx_head, tx_tail;
 
 static long tx_room(void)
 {
-	return TXSIZE - 1 - (tx_head - tx_tail + TXSIZE) % TXSIZE;
+	return TXSIZE - 1 - ((tx_head - tx_tail) & (TXSIZE - 1));
 }
 
 static int blk;			/* the block transport (see the top) */
@@ -136,29 +136,105 @@ static void blk_flush(void)
 	while (tx_tail != tx_head) {
 		long end = tx_head > tx_tail ? tx_head : TXSIZE;
 		Fwrite((short)fh, end - tx_tail, txq + tx_tail);
-		tx_tail = end % TXSIZE;
+		tx_tail = end & (TXSIZE - 1);
 	}
 	Fclose((short)fh);
 }
 
+/* The serial line is fed in the background, as STinG's driver sends from its queue: at each tick of the system
+   timer (etv_timer, 50 Hz) the queue goes on into the serial port's own output buffer (the BIOS's, made 2 KB here),
+   which the MFP's transmit interrupt empties, and the port is started when it stands idle. So TCP_send only
+   queues, or answers E_OBUFFULL (waiting for the line there held a program with no turn, 765 ms for 7 KB on a
+   Falcon, 12 Dec 2026). Not from Bconout: the BIOS isn't called from an interrupt */
+#define MFP_TSR ((volatile unsigned char *)0xfffffa2dL)
+#define MFP_UDR ((volatile unsigned char *)0xfffffa2fL)
+static IOREC *txio;			/* the serial port's output buffer */
+static char txbuf[2048];
+static short tx_last = -1;		/* its head at the last tick */
+static int tx_on;			/* the background sending is installed */
+
+static short tx_most = 256;		/* the most a tick moves: 256 bytes on a 68000, 1 KB on a 68020 or better */
+
+void tx_tick(void);
+void tx_tick(void)
+{
+	short sr, hd, tl, sz, was_empty, n = 0;
+	char *ob;
+	if (blk || !txio)
+		return;
+	/* the queue into the port's buffer with the interrupts on (the transmit interrupt only takes from its head,
+	   the tail moved once all is in): a run at a time, at most tx_most a tick (an 8 MHz ST's interrupt took half
+	   its time moving 2 KB a tick byte by byte, 12 Dec 2026) */
+	hd = txio->ibufhd;
+	tl = txio->ibuftl;
+	sz = txio->ibufsiz;
+	ob = txio->ibuf;
+	was_empty = hd == tl;
+	while (tx_tail != tx_head && n < tx_most) {
+		short room = (hd > tl ? hd - 1 : hd + sz - 1) - tl, k;
+		long run = (tx_head > tx_tail ? tx_head : TXSIZE) - tx_tail;
+		const unsigned char *src;
+		char *dst;
+		if (room <= 0)
+			break;
+		k = tl + 1 >= sz ? 0 : tl + 1;	/* the next byte's place */
+		if (room > sz - k)
+			room = sz - k;		/* up to the buffer's end */
+		if (run > room)
+			run = room;
+		if (run > tx_most - n)
+			run = tx_most - n;
+		src = txq + tx_tail;
+		dst = ob + k;
+		n += (short)run;
+		tl = k + (short)run - 1;
+		tx_tail = (tx_tail + run) & (TXSIZE - 1);
+		while (run-- > 0)
+			*dst++ = (char)*src++;
+	}
+	__asm__ volatile("move.w %%sr,%0\n\tor.w #0x0700,%%sr" : "=d"(sr));
+	txio->ibuftl = tl;
+	hd = txio->ibufhd;
+	/* the transmitter empty, and nothing for its interrupt to go on with (or it stood since the last tick): started
+	   with the next byte, as Bconout starts it */
+	if ((*MFP_TSR & 0x80) && hd != tl && (was_empty || hd == tx_last)) {
+		hd = hd + 1 >= sz ? 0 : hd + 1;
+		*MFP_UDR = (unsigned char)ob[hd];
+		txio->ibufhd = hd;
+	}
+	tx_last = txio->ibufhd;
+	__asm__ volatile("move.w %0,%%sr" : : "d"(sr));
+}
+
+/* n bytes of the queue gone out (all of it for TXSIZE): the block transport writes them; over the serial line the
+   background takes them, waited for here (a request's few bytes; TCP_send doesn't wait) */
 static void flush(long n)
 {
 	if (blk) {
 		blk_flush();
 		return;
 	}
-	while (n-- > 0 && tx_tail != tx_head) {
-		Bconout(1, txq[tx_tail]);
-		tx_tail = (tx_tail + 1) % TXSIZE;
+	if (!tx_on) {
+		while (n-- > 0 && tx_tail != tx_head) {
+			Bconout(1, txq[tx_tail]);
+			tx_tail = (tx_tail + 1) & (TXSIZE - 1);
+		}
+		return;
+	}
+	{
+		long q = (tx_head - tx_tail) & (TXSIZE - 1), left = q > n ? q - n : 0;
+		u32 start = tos_hz200();
+		while (((tx_head - tx_tail) & (TXSIZE - 1)) > left && tos_hz200() - start < 2000)
+			;
 	}
 }
 
 static void out(int c)
 {
 	if (!tx_room())
-		flush(TXSIZE);
+		flush(TXSIZE / 4);
 	txq[tx_head] = (unsigned char)c;
-	tx_head = (tx_head + 1) % TXSIZE;
+	tx_head = (tx_head + 1) & (TXSIZE - 1);
 }
 
 /* The serial port's input buffer, read straight from memory as
@@ -301,9 +377,11 @@ static void pump(void)
 {
 	u32 start = tos_hz200();
 	int n = 0;
-	flush(16);
-	if (blk)
+	if (blk) {
+		blk_flush();
 		blk_fill();
+	} else if (!tx_on)
+		flush(16);
 	while (n < (blk ? RXSIZE : 2048) && in_ready()) {
 		/* a data frame's bytes in a run, straight into its ring: byte by
 		   byte through rx_byte they cost a Falcon-4 some 450 cycles each,
@@ -474,14 +552,31 @@ long c_TCP_send(const short *a)
 		return -9;
 	if (len < 0)
 		return -9;
-	if (tx_room() < len + 4L)	/* a big upload: wait for room, as the */
-		flush(len + 4L - tx_room());	/* serial line takes it */
+	if (tx_room() < len + 4L) {
+		/* the queue full: the block transport writes it out (a file's write, never long); over the serial line
+		   E_OBUFFULL, as STinG answers when a connection's output buffer is full, and the program has its turn
+		   while the background sends */
+		if (blk || !tx_on)
+			flush(len + 4L - tx_room());
+		if (tx_room() < len + 4L)
+			return -1;	/* E_OBUFFULL */
+	}
 	out('D');
 	out(cn);
 	out(len >> 8);
 	out(len);
-	for (i = 0; i < len; i++)
-		out(buf[i]);
+	/* the data in runs, as STinG copies a block into its buffer (out() a byte at a time, with the ring's
+	   arithmetic, took an 8 MHz ST some 90 us a byte, 210 ms for a request and its first 2 KB, 12 Dec 2026) */
+	for (i = 0; i < len;) {
+		long run = TXSIZE - tx_head;
+		unsigned char *dst = txq + tx_head;
+		long k;
+		if (run > len - i)
+			run = len - i;
+		for (k = 0; k < run; k++)
+			*dst++ = buf[i++];
+		tx_head = (tx_head + run) & (TXSIZE - 1);	/* (after the bytes: the timer's tick takes up to the head) */
+	}
 	return 0;
 }
 
@@ -644,6 +739,25 @@ static void read_inf(void)
 		Cconws("FAKESTNG: TCP_open's output buffers to POOL= bytes\r\n");
 }
 
+/* the serial port's output buffer made 2 KB, and tx_tick on the system timer (etv_timer, XBRA in fstart.S) */
+extern long old_etv;
+void my_etv(void);
+static long sup_txon(void)
+{
+	short sr;
+	__asm__ volatile("move.w %%sr,%0\n\tor.w #0x0700,%%sr" : "=d"(sr));
+	txio->ibuf = txbuf;
+	txio->ibufsiz = sizeof(txbuf);
+	txio->ibufhd = txio->ibuftl = 0;
+	txio->ibuflow = sizeof(txbuf) / 4;
+	txio->ibufhi = sizeof(txbuf) * 3 / 4;
+	old_etv = *(volatile long *)0x400L;
+	*(volatile long *)0x400L = (long)my_etv;
+	tx_on = 1;
+	__asm__ volatile("move.w %0,%%sr" : : "d"(sr));
+	return 0;
+}
+
 long fake_install(long *basepage)
 {
 	long h = Fopen("C:\\FASTCLK", 0);
@@ -668,6 +782,13 @@ long fake_install(long *basepage)
 	Rsconf(-1, 0, -1, -1, -1, -1);
 	io = Iorec(0);
 	Supexec(sup_install);
+	if (!blk) {
+		txio = io + 1;		/* (the output record follows the input one) */
+		if (get_cookie(0x5f435055L) >= 20)	/* '_CPU' */
+			tx_most = 1024;
+		Supexec(sup_txon);
+		Cconws("FAKESTNG: the serial line fed in the background\r\n");
+	}
 	Cconws("Fake STinG installed (TCP over serial)\r\n");
 	return 0x100 + basepage[3] + basepage[5] + basepage[7];
 }
