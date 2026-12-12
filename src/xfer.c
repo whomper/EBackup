@@ -406,7 +406,7 @@ static int send_stream(BACKUP *b, SBUF *ans)
 	long want = f->size - b->off, step, r;
 	unsigned long t, t0 = pf_ms();
 	int last;
-	step = b->io_step > 0 ? b->io_step : IO_MOST / 2;
+	step = b->io_step > 0 ? b->io_step : 2048;	/* (from small: a step doubles it while the stack takes it quickly) */
 	if (!fs_keep_open || step > b->piece)
 		step = b->piece;	/* (a file not kept open is sought again at each read: as few as can be) */
 	if (want > step)
