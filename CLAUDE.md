@@ -199,3 +199,8 @@ the approved design: https://claude.ai/artifact/Da2r1FbNvMtmKdzpNeAvpj, every re
   icons in `ebackup-x.y.zip`; `ebackup-x.y-firebee.zip` the same names, the program built for the ColdFire by
   `common/tools/mkfirebee.py`. No `tls.ovl`, `tls060.ovl` or certificates: EBackup makes no TLS connection (the
   Gateway is on the home network). Phase 2 adds `ebackup.acc` to both.
+- **The guide before a release** (decided 12 Dec 2026; guidelines 1.2, the gate's step 1): a release goes out
+  only with `docs/GUIDE.md` up to date. Check it against the candidate: every menu item, key, dialog, Settings
+  row, alert and status line the user can meet, in the words on screen, and nothing that has changed or gone.
+  The candidate's message to the hub says the guide was checked against it and names the commit. The hub gives
+  no go without that line.
