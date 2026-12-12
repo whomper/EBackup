@@ -441,7 +441,16 @@ int main(int argc, char **argv)
 
 	/* 6. a backup cut short goes on: the files safe already are not sent again */
 	files();
-	CHECK(backup(&b, "Resume", 1, 4096, 66) == 2);	/* BUDGET.XLS's 25 pieces (a step to read each, one to send it) and more: stopped */
+	/* stopped once a file is safe and the next one is part sent (its pieces, or to backupgate 1.3 its whole
+	   request begun) */
+	CHECK(bk_begin(&b, gate, port, "Falcon", "Resume", &walk, 3, 1, 4096) == 0);
+	b.read_step = read_step;
+	{
+		int r, mid = 0;
+		while ((r = bk_step(&b)) > 0 && !(mid = b.files_sent >= 1 && b.state == XS_SEND && b.off > 0))
+			;
+		CHECK(mid);
+	}
 	{
 		long sent = b.files_sent;
 		bk_free(&b);
@@ -451,6 +460,7 @@ int main(int argc, char **argv)
 		   and a file whose last piece went before the stop is safe there, its answer never read) */
 		CHECK(b.files_sent == 5 - sent || (b.pipe && b.files_sent == 4 - sent));
 		CHECK(same_bytes("Resume", b.version, "C:\\DOCS\\BUDGET.XLS"));
+		CHECK(b.stream == (port != 0 && !getenv("ITEST_OLD_GATE")));	/* each file whole to backupgate 1.3 */
 		bk_free(&b);
 	}
 

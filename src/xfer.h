@@ -13,7 +13,9 @@
  *   each file a piece a step: read (opened and closed in the step), its
  *     CRC-32 taken as it goes (common's crc32.c), sent; the last piece with
  *     its CRC; "safe" back, and only then the archive bit cleared, where
- *     the file is still as it was seen
+ *     the file is still as it was seen. To backupgate 1.3 or later each
+ *     file is one request, its body read a part a step and handed to the
+ *     network at once, the CRC the Gateway's
  *   the list of every file now in the set, in pieces
  *   commit: the version made; the files the Gateway still misses sent
  *     and commit asked again
@@ -102,6 +104,11 @@ typedef struct {
 	short p_last;			/* it was its file's last */
 	long p_fi, p_n;			/* its file (scan.f[]) and its length */
 	unsigned long p_t0, p_sent;	/* when its sending began and ended */
+	/* each file sent whole, as one request (backupgate 1.3, EBackup 0.9): read a part a step and handed to the
+	   network at once, no CRC on the Atari (the Gateway takes it as the file comes); an older Gateway, pieces */
+	short stream;			/* on: the Gateway is 1.3 or later */
+	short hello;			/* its version asked */
+	long p_size;			/* the file in flight's size, for the log */
 	char why[160];			/* its words, or http.c's */
 } BACKUP;
 

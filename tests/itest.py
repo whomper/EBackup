@@ -32,7 +32,9 @@ def main():
     store = tempfile.mkdtemp(prefix="ebackup-itest-")
     port = free_port()
     env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "gateway"))
-    gate = subprocess.Popen([sys.executable, os.path.join(ROOT, "gate", "backupgate.py"), "--store", store,
+    # ITEST_OLD_GATE: an older backupgate.py to run instead (EBackup's pieces, as before 1.3)
+    gate = subprocess.Popen([sys.executable, os.environ.get("ITEST_OLD_GATE") or os.path.join(ROOT, "gate", "backupgate.py"),
+                             "--store", store,
                              "--port", str(port), "--bind", "127.0.0.1", "--reserve", "0"],
                             env=env, stderr=subprocess.PIPE, text=True)
     try:

@@ -176,8 +176,12 @@ static int ask_recv(BACKUP *b, SBUF *ans)
 	b->ex_answer += end - t1;
 	b->ex_end = end;
 	if (conn_logfile[0]) {
-		snprintf(t, sizeof(t), "put %ld (two in flight): sent in %lu, answer waited for %lu", b->p_n,
-			 b->p_sent - b->p_t0, end - t1);
+		if (b->stream)
+			snprintf(t, sizeof(t), "put %ld (a whole file): sent in %lu, answer waited for %lu", b->p_size,
+				 b->p_sent - b->p_t0, end - t1);
+		else
+			snprintf(t, sizeof(t), "put %ld (two in flight): sent in %lu, answer waited for %lu", b->p_n,
+				 b->p_sent - b->p_t0, end - t1);
 		conn_log("EBACKUP", " -- ", t, (long)strlen(t));
 	}
 	if (!ok) {
@@ -317,7 +321,7 @@ static int piece_answer(BACKUP *b, SBUF *ans)
 	int st = ask_recv(b, ans);
 	if (st < 0)
 		return -1;
-	if (st == 409 || st == 422) {		/* the Gateway had it elsewhere, or the CRC differs: from its start */
+	if ((st == 409 || st == 422) && !b->stream) {	/* the Gateway had it elsewhere, or the CRC differs: from its start */
 		if (b->tries >= 3)
 			return refused(b, ans);
 		b->tries++;
@@ -331,7 +335,8 @@ static int piece_answer(BACKUP *b, SBUF *ans)
 	}
 	if (st != 200)
 		return refused(b, ans);
-	b->bytes_sent += b->p_n;
+	if (!b->stream)
+		b->bytes_sent += b->p_n;	/* (a whole file's counted as its parts went) */
 	if (!b->p_last)
 		return 1;
 	if (!ans->s || strncmp(ans->s, "safe", 4))
@@ -366,6 +371,112 @@ static int send_piped(BACKUP *b, const char *q, long n, int last, SBUF *ans)
 		b->off += n;
 	else
 		next_file(b);
+	return 1;
+}
+
+/* a whole file's request dropped before its body ended (the file changed while it was read, or a step failed): its
+   connection closed, so the Gateway lets the part it has go; the answer pending on it with it */
+static void stream_drop(BACKUP *b)
+{
+	http_close_all();
+	b->pend = 0;
+}
+
+/* a whole file, a part a step (backupgate 1.3): read as much as the disk gives quickly, handed to the network at once;
+   the first part begins the request (the file's size its body's), the last ends it. The answer is read once the next
+   file's request has begun (two in flight), as the pieces' were. No CRC here: the Gateway takes it as the file comes.
+   A file that changed is noticed before its last part goes: its request dropped, so nothing of it is kept */
+static int send_stream(BACKUP *b, SBUF *ans)
+{
+	SFILE *f = &b->scan.f[b->fi];
+	char q[QUERY];
+	long want = f->size - b->off, step, r;
+	unsigned long t;
+	int last;
+	step = b->io_step > 0 ? b->io_step : IO_MOST / 2;
+	if (!fs_keep_open || step > b->piece)
+		step = b->piece;	/* (a file not kept open is sought again at each read: as few as can be) */
+	if (want > step)
+		want = step;
+	if (want > 0) {
+		t = pf_ms();
+		r = fs_read(f->path, b->off, b->buf, want);
+		t = pf_ms() - t;
+		b->rd_ms += t;
+		b->opens++;
+		if (r != want) {		/* shorter, or gone: it changed */
+			if (b->off > 0)
+				stream_drop(b);
+			again(b);
+			return 1;
+		}
+		if (fs_keep_open && want == step) {
+			if (t < IO_QUICK && step < IO_MOST && step * 2 <= b->piece)
+				b->io_step = step * 2;
+			else if (t > IO_SLOW && step > 2048)
+				b->io_step = step / 2;
+		}
+	}
+	last = b->off + want >= f->size;
+	if (last) {
+		FSENT now;
+		if (fs_stat(f->path, &now) < 0 || now.size != f->size || now.date != f->date || now.time != f->time) {
+			/* it changed (or went) while it was read: from its start once more, nothing of it kept */
+			if (b->off > 0)
+				stream_drop(b);
+			again(b);
+			return 1;
+		}
+	}
+	if (b->off == 0) {
+		/* the request: the file's size its body's, this part with it */
+		HTTPREQ hq;
+		char err[160];
+		long fi = b->fi;
+		query(b, q, "put");
+		url_add(q, QUERY, "p", f->path);
+		url_num(q, QUERY, "off", 0);
+		url_num(q, QUERY, "size", f->size);
+		url_num(q, QUERY, "date", f->date);
+		url_num(q, QUERY, "time", f->time);
+		url_num(q, QUERY, "attr", f->attr);
+		memset(&hq, 0, sizeof(hq));
+		hq.url = q;
+		hq.flags = HTTP_ANY;
+		hq.post = want ? (const char *)b->buf : "";
+		hq.post_len = f->size;
+		hq.post_now = want;
+		hq.ctype = "application/octet-stream";
+		hq.timeout_ms = 30000;
+		t = pf_ms();
+		if (!http_send(&hq, err, sizeof(err)))
+			return fail(b, conn_stop ? XE_STOPPED : XE_GATE, err);
+		/* the last file's answer, now this one's request has begun */
+		if (b->pend && (r = piece_answer(b, ans)) <= 0)
+			return r < 0 ? -1 : refused(b, ans);
+		b->p_last = 1;
+		b->p_fi = fi;
+		b->p_n = 0;
+		b->p_size = f->size;
+		b->p_t0 = t;
+		b->pend = 1;
+	} else {
+		HTTPREQ hq;
+		char err[160];
+		snprintf(q, sizeof(q), "%s/v1/put", b->base);
+		memset(&hq, 0, sizeof(hq));
+		hq.url = q;
+		if (!http_send_more(&hq, (const char *)b->buf, want, err, sizeof(err))) {
+			b->pend = 0;		/* (its connection dropped with it) */
+			return fail(b, conn_stop ? XE_STOPPED : XE_GATE, err);
+		}
+	}
+	b->off += want;
+	b->bytes_sent += want;
+	if (last) {
+		b->p_sent = pf_ms();
+		next_file(b);
+	}
 	return 1;
 }
 
@@ -615,6 +726,23 @@ int bk_step(BACKUP *b)
 	sb_init(&ans);
 	switch (b->state) {
 	case XS_MANIFEST:
+		if (b->pipe && !b->compare && !b->hello) {
+			/* the Gateway's version, a step of its own: 1.3 or later takes each file whole */
+			const char *v;
+			b->hello = 1;
+			snprintf(q, sizeof(q), "%s/v1/", b->base);
+			st = ask(b, q, 0, 0, &ans);
+			if (st < 0) {
+				r = -1;
+				break;
+			}
+			if (st == 200 && ans.s && (v = strstr(ans.s, "backupgate ")) != 0) {
+				long major = strtol(v + 11, (char **)&v, 10), minor = *v == '.' ? strtol(v + 1, 0, 10) : 0;
+				b->stream = major > 1 || (major == 1 && minor >= 3);
+			}
+			break;
+		}
+		/* fall through */
 	case XS_BEGIN:
 		query(b, q, b->state == XS_MANIFEST ? "manifest" : "begin");
 		st = b->state == XS_MANIFEST ? ask(b, q, 0, 0, &ans) : ask(b, q, "", 0, &ans);
@@ -670,7 +798,7 @@ int bk_step(BACKUP *b)
 		}
 		break;
 	case XS_SEND:
-		r = send_piece(b, &ans);
+		r = b->stream ? send_stream(b, &ans) : send_piece(b, &ans);
 		break;
 	case XS_LIST:
 		if (b->pend) {			/* the last piece's answer first */
