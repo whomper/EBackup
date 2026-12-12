@@ -104,8 +104,10 @@ These come from AERA-Atari's repo template and are the same in every app's CLAUD
 Folders and files of every Atari backed up to the Gateway's storage (decided 8 Dec 2026; guidelines section 8;
 the approved design: https://claude.ai/artifact/Da2r1FbNvMtmKdzpNeAvpj, every recommendation in it approved).
 
-- **Talking with the owner:** no progress or in-between messages; write only when there is a decision, with a
-  short context. Messages to the hub (the AERA Orchestrator) are complete, with the evidence. Anything new a user
+- **Talking with the owner:** write only at a milestone (a release out, a phase done, a body of work finished), at
+  an analysis's conclusion (what was found, the assessment, what the owner should do), or for a decision, with a
+  short context; no intermediate steps or progress logs, the reply at the end of a turn included (decided 12 Dec
+  2026; the guidelines' "Messages to the owner"). Messages to the hub (the AERA Orchestrator) are complete, with the evidence. Anything new a user
   sees (a word, a dialog, a default not in the design) goes to the owner through the hub first; the words and
   looks of the design's mock-ups are approved as they are.
 - **What it does** (decided 8 Dec 2026):
