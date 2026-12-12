@@ -7,7 +7,8 @@
  * with a byte of the data, the tag or the aad changed (the data then zeros);
  * nothing at all sealed; tlsc_pbkdf2 against Python's hashlib (PBKDF2-HMAC-
  * SHA512 of "password" and "salt", 1, 2 and 4096 iterations), in one step
- * and 7 at a time. The ColdFire's tlsfb.ovl runs the same vector in
+ * and 7 at a time; tlsc_random: two calls differ, 0, 1, 31, 32, 33 and 4096
+ * bytes each written whole and not a byte past (a guard after them). The ColdFire's tlsfb.ovl runs the same vector in
  * tests/coldfire's test_tlsfb.
  */
 #include <stdio.h>
@@ -18,6 +19,22 @@ int (*tls_rsa_accel)(unsigned char *x, size_t xlen, const unsigned char *n, size
 		     size_t elen);
 
 static int failed;
+
+/* tlsc_random's seed and jitter, which TLS.OVL takes from tls.c and the
+   program: here fixed seed, a counter for the jitter */
+void tls_get_seed(unsigned char out[48])
+{
+	int i;
+	for (i = 0; i < 48; i++)
+		out[i] = (unsigned char)(i * 7 + 1);
+}
+
+void pf_entropy(unsigned char *buf, int n)
+{
+	static unsigned char c;
+	while (n--)
+		*buf++ = c++;
+}
 
 static void check(int ok, const char *what)
 {
@@ -99,6 +116,28 @@ int main(void)
 		check(tlsc_pbkdf2_step(&j, its[k]) == 0, "pbkdf2: all in one step");
 		tlsc_pbkdf2_end(&j, out);
 		check(memcmp(out, exp, 64) == 0, "pbkdf2: the same key");
+	}
+	{
+		static const size_t sizes[] = { 0, 1, 31, 32, 33, 4096 };
+		static unsigned char a[4096 + 1], b[4096 + 1];
+		unsigned zero;
+		size_t i, s;
+		check(tlsc_random(a, 32) == 0 && tlsc_random(b, 32) == 0 && memcmp(a, b, 32) != 0,
+		      "random: two calls differ");
+		for (s = 0; s < sizeof sizes / sizeof sizes[0]; s++) {
+			char what[80];
+			size_t n = sizes[s];
+			memset(a, 0, sizeof a);
+			a[n] = 0xa5;
+			check(tlsc_random(a, n) == 0 && a[n] == 0xa5, (snprintf(what, sizeof what,
+			      "random: %u bytes, the guard after them untouched", (unsigned)n), what));
+			/* written whole: the chance of 4 zero bytes in a row at the end is 2^-32 */
+			for (zero = 0, i = n >= 4 ? n - 4 : 0; i < n; i++)
+				zero += a[i] == 0;
+			if (n >= 4)
+				check(zero < 4, (snprintf(what, sizeof what, "random: %u bytes, written to the end",
+							  (unsigned)n), what));
+		}
 	}
 	printf(failed ? "tlscrypto: %d failed\n" : "tlscrypto: all passed\n", failed);
 	return failed != 0;
