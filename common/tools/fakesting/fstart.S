@@ -129,6 +129,20 @@ get_sr:
 	STUB	UDP_open
 	STUB	UDP_send
 
+| ---- the serial line fed in the background: tx_tick on the system timer (etv_timer) ----
+	.dc.l	0x58425241		| XBRA
+	.dc.l	0x46535458		| 'FSTX'
+	.globl	old_etv
+old_etv:
+	.dc.l	0
+	.globl	my_etv
+my_etv:
+	movem.l	%d0-%d2/%a0-%a2,-(%sp)
+	jsr	tx_tick
+	movem.l	(%sp)+,%d0-%d2/%a0-%a2
+	move.l	old_etv,-(%sp)		| on to the one before, the tick's word still on the stack
+	rts
+
 | ---- the reset hook for a cookie jar FAKESTNG made itself ----
 | TOS 1.04 and older don't clear _p_cookies at a reset; this does, and
 | hands on to the hook that was there before (called with the return
