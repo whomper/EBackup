@@ -107,7 +107,9 @@ the approved design: https://claude.ai/artifact/Da2r1FbNvMtmKdzpNeAvpj, every re
 - **Talking with the owner:** write only at a milestone (a release out, a phase done, a body of work finished), at
   an analysis's conclusion (what was found, the assessment, what the owner should do), or for a decision, with a
   short context; no intermediate steps or progress logs, the reply at the end of a turn included (decided 12 Dec
-  2026; the guidelines' "Messages to the owner"). Messages to the hub (the AERA Orchestrator) are complete, with the evidence. Anything new a user
+  2026; the guidelines' "Messages to the owner"). A turn woken by a background task, a rig's end, a monitor or another
+  session's message that reaches none of these ends with no text at all: no "still running", "waiting for" or
+  "nothing needs your decision" line, never the same status line twice, no summary of what was just checked. Messages to the hub (the AERA Orchestrator) are complete, with the evidence. Anything new a user
   sees (a word, a dialog, a default not in the design) goes to the owner through the hub first; the words and
   looks of the design's mock-ups are approved as they are.
 - **What it does** (decided 8 Dec 2026):
