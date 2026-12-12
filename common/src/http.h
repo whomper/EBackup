@@ -82,7 +82,8 @@ int  http_send(const HTTPREQ *q, char *err, int errlen);
 extern long http_upload_buf;
 int  http_recv(const HTTPREQ *q, SBUF *body, long max, HTTPRESP *rs, char *err, int errlen);
 /* the next n bytes of the body http_send began with post_now short of post_len (q: its server); 1 when they went.
-   Its answer is read with http_recv once the body's last byte went (http_recv refuses before); http_send to that
+   Its answer is read with http_recv once the body's last byte went (http_recv refuses it before; an earlier request's
+   answer is read meanwhile); http_send to that
    server meanwhile is refused. More than is left, or a failure, drops the connection */
 int  http_send_more(const HTTPREQ *q, const char *p, long n, char *err, int errlen);
 /* the bodies of 2xx answers to fn as they come, in pieces of up to 16 KB
