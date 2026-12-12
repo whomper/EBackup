@@ -259,16 +259,6 @@ int bk_begin(BACKUP *b, const char *gate, unsigned short port, const char *atari
 	b->state = XS_MANIFEST;
 	if (!(b->buf = malloc(piece)))
 		return fail(b, XE_MEMORY, 0), XE_MEMORY;
-	/* the read ahead's: where there is room for it (and 64 KB more besides, for the lists), else none */
-	if (port && fs_keep_open && (b->ahead = malloc(piece)) != 0) {
-		void *room = malloc(65536L);
-		if (room)
-			free(room);
-		else {
-			free(b->ahead);
-			b->ahead = 0;
-		}
-	}
 	return 0;
 }
 
@@ -317,89 +307,6 @@ static void again(BACKUP *b)
 	b->tries++;
 	b->off = 0;
 	b->crc = 0;
-}
-
-/* the wait for the Gateway's answer to a piece: the next piece of the file read ahead meanwhile (ahead_*), or at
-   the file's last piece the next file opened (its first read then needs no open: an idea from 10 Dec 2026).
-   Each of the wait's turns (pf_idle, conn.c's) does one read or a slice's CRC first, then the machine's turn */
-static BACKUP *ahead_b;
-static long ahead_from, ahead_n;	/* where the next piece starts in the file, and its size (0: the next file) */
-static void (*ahead_was)(void);
-static int ahead_opened;
-/* the request handed to the network whole: conn_bytes_out from ahead_out0 on reaches ahead_need (its body and at
-   least its first line). Before that, the read ahead waits: done while the piece was still going out, it kept
-   the network waiting, and a piece arrived at the Gateway more slowly than with no read ahead at all (12 Dec
-   2026) */
-static long ahead_out0, ahead_need;
-
-/* the file sent after this one, without next_file's doings: -1 none */
-static long next_index(BACKUP *b)
-{
-	long i;
-	for (i = b->fi + 1; i < b->scan.nf; i++)
-		if (b->scan.f[i].mark != SM_SAME && !b->skip[i])
-			return i;
-	return -1;
-}
-
-static void ahead_idle(void)
-{
-	BACKUP *b = ahead_b;
-	unsigned long t;
-	if (b && conn_bytes_out - ahead_out0 < ahead_need)
-		b = 0;			/* still going out: only the machine's turn */
-	if (b && !ahead_n && !ahead_opened) {
-		long i = next_index(b);
-		ahead_opened = 1;
-		if (i >= 0 && b->scan.f[i].size > 0) {
-			t = pf_ms();
-			fs_read(b->scan.f[i].path, 0, b->ahead, 0);	/* opened, kept open at its start */
-			b->rd_ms += pf_ms() - t;
-		}
-	} else if (b && ahead_n && !b->ahead_bad && b->ahead_rd < ahead_n) {
-		if (b->ahead_io < ahead_n && b->ahead_rd >= b->ahead_io) {
-			long step = b->io_step > 0 ? b->io_step : b->read_step, want = ahead_n - b->ahead_io, r;
-			if (b->read_step > 0 && want > step)
-				want = step;
-			t = pf_ms();
-			r = fs_read(b->scan.f[b->fi].path, ahead_from + b->ahead_io, b->ahead + b->ahead_io, want);
-			b->rd_ms += pf_ms() - t;
-			b->opens++;
-			if (r != want)
-				b->ahead_bad = 1;
-			else
-				b->ahead_io += want;
-		}
-		t = pf_ms();
-		while (!b->ahead_bad && b->ahead_rd < b->ahead_io) {
-			long c = b->ahead_io - b->ahead_rd;
-			if (b->read_step > 0 && c > b->read_step)
-				c = b->read_step;
-			b->ahead_crc = crc32_update(b->ahead_crc, b->ahead + b->ahead_rd, c);
-			b->ahead_rd += c;
-			if (pf_ms() - t >= (unsigned long)eb_slice_ms / 2)
-				break;
-		}
-		b->crc_ms += pf_ms() - t;
-	}
-	if (ahead_was)
-		ahead_was();
-}
-
-/* the piece read ahead taken as read (its buffer swapped in), or dropped */
-static void ahead_take(BACKUP *b, int take)
-{
-	if (take && b->ahead && !b->ahead_bad && b->ahead_io > 0) {
-		char *t = b->buf;
-		b->buf = b->ahead;
-		b->ahead = t;
-		b->io = b->ahead_io;
-		b->rd = b->ahead_rd;
-		b->crc = b->ahead_crc;
-		b->ahead_used++;
-	}
-	b->ahead_io = b->ahead_rd = 0;
-	b->ahead_bad = 0;
 }
 
 /* the piece in flight's answer, as send_piece takes an answer: 1 taken, 0 its file to be sent again from its
@@ -552,25 +459,7 @@ static int send_piece(BACKUP *b, SBUF *ans)
 	}
 	if (b->pipe)
 		return send_piped(b, q, n, last, ans);
-	if (b->ahead && fs_keep_open && !strncmp(q, "http:", 5)) {
-		ahead_b = b;
-		ahead_from = b->off + n;
-		ahead_n = last ? 0 : (f->size - ahead_from > b->piece ? b->piece : f->size - ahead_from);
-		ahead_opened = 0;
-		b->ahead_io = b->ahead_rd = 0;
-		b->ahead_bad = 0;
-		b->ahead_crc = b->crc;
-		ahead_out0 = conn_bytes_out;
-		ahead_need = n + (long)strlen(q);
-		ahead_was = pf_idle;
-		pf_idle = ahead_idle;
-	}
 	st = ask(b, q, n ? (const char *)b->buf : "", n, ans);
-	if (ahead_b) {
-		pf_idle = ahead_was;
-		ahead_b = 0;
-	}
-	ahead_take(b, st == 200 && !last);
 	if (st < 0)
 		return -1;
 	if (st == 409 || st == 422) {		/* the Gateway had it elsewhere, or the CRC differs: from its start */
@@ -813,8 +702,6 @@ void bk_free(BACKUP *b)
 	scan_free(&b->scan);
 	free(b->skip);
 	free(b->buf);
-	free(b->ahead);
-	b->ahead = 0;
 	free(b->list);
 	if (b->lmaking)
 		sb_free(&b->lpart);

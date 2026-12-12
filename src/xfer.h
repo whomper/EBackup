@@ -84,14 +84,6 @@ typedef struct {
 	long li;			/* the list: the next file to put in it */
 	short rounds;			/* commits asked */
 	char *buf;
-	/* the next piece of the file, read and CRC-checked while the Gateway's answer to this one is awaited (the
-	   program, and the accessory under MiNT: where a file is kept open from read to read), in a buffer of its
-	   own (the piece sent may still be going out of buf); 0 where there is no room for it */
-	char *ahead;
-	long ahead_io, ahead_rd;	/* how much of it is read, how much CRC-checked */
-	unsigned long ahead_crc;	/* the file's CRC on to there */
-	short ahead_bad;		/* a read of it fell short (the file changed): the piece read again after */
-	long ahead_used;		/* the pieces taken from it (read while an answer was awaited), for the log */
 	/* what it did */
 	long files_sent, files_left_out, bits_kept;
 	unsigned long bytes_sent;	/* (unsigned: a set of whole drives passes 2 GB) */

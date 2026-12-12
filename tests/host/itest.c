@@ -466,22 +466,6 @@ int main(int argc, char **argv)
 	read_step = 0;
 	bk_free(&b);
 
-	/* 7b. a file kept open from read to read (the program's way, fs_keep_open): each next piece read and checked
-	   while the Gateway's answer to the one before is awaited, into a buffer of its own; byte for byte the same */
-	if (!local) {
-	files();
-	fs_keep_open = 1;
-	read_step = 2048;
-	CHECK(backup(&b, "Ahead", 1, 8192, 0) == 0 && b.files_sent == 5 && b.ahead != 0);
-	/* BUDGET.XLS 12 and NOTES.DOC 1 can be read ahead, as many as the answers kept it waiting for */
-	CHECK(b.ahead_used > 0 && b.ahead_used <= 13);
-	CHECK(same_bytes("Ahead", b.version, "C:\\DOCS\\BUDGET.XLS"));
-	CHECK(same_bytes("Ahead", b.version, "C:\\DOCS\\NOTES.DOC"));
-	read_step = 0;
-	fs_keep_open = 0;
-	bk_free(&b);
-	}
-
 	/* 8. a file the Gateway has in no version (the versions removed by hand): sent when commit says so (the
 	   Gateway's: a drive's store trusts its LATEST, so as not to look at every file each backup) */
 	if (!local) {
