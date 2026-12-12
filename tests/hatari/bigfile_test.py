@@ -74,8 +74,10 @@ def main():
     img = os.path.join(work + "-disk", "ide.img")
     os.makedirs(os.path.dirname(img), exist_ok=True)
     disk(img, os.path.dirname(img))
-    r = speed.Rig(work, "Falcon-4:16", display=":95",
-                  extra=["--tos", TOS, "--ide-master", img, "--gemdos-drive", "skip"])
+    trace = os.environ.get("EB_TRACE") == "1"   # GEMDOS's calls to the console (EBACKUP.INF's rename on the IDE disk)
+    r = speed.Rig(work, "Falcon-4:16", display=os.environ.get("EB_DISPLAY", ":95"),
+                  extra=["--tos", TOS, "--ide-master", img, "--gemdos-drive", "skip"] +
+                  (["--trace", "gemdos"] if trace else []))
     r.put(prg, "EBACKUP")
     os.makedirs(os.path.join(r.hd, "BACKUP"))
     try:
@@ -89,11 +91,18 @@ def main():
             line = next((l for l in r.console().splitlines() if l.startswith("EBACKUP job backup")), None)
         r.shot("done")
         r.key("ctrl+q")
-        time.sleep(8)
+        time.sleep(30)          # EmuTOS's buffers written to the disk before Hatari stops
     finally:
         r.stop()
         r.m.stop()
     check(line and " r=0 " in line and " sent=1 " in line, "the big file backed up (%s)" % line)
+    names = subprocess.run(["mdir", "-b", "-i", img + "@@1M", "::/"], capture_output=True, text=True).stdout
+    check("EBACKUP.INF" in names.upper() and "EBACKUP.IN$" not in names.upper(),
+          "C:\\EBACKUP.INF saved whole, no EBACKUP.IN$ left (%s)" % " ".join(names.split()))
+    if trace:
+        for l in r.console().splitlines():
+            if re.search(r"Frename|Fdelete|EBACKUP\.IN", l):
+                print("  " + l.strip())
     copy = os.path.join(r.hd, "BACKUP", "BIG", "LATEST", "C", "BIG", "BIG.TIF")
     check(os.path.isfile(copy) and os.path.getsize(copy) == BIG_MB << 20, "its copy whole on D:")
     log = next((os.path.join(r.hd, "EBACKUP", n) for n in os.listdir(os.path.join(r.hd, "EBACKUP"))
