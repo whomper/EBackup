@@ -5,7 +5,7 @@
 
 backupgate (gate/backupgate.py) runs here on a free port over a store of its own; the Atari reaches it through
 FAKESTNG and its serial bridge (common/tools/fakesting: machines.py's network()), at 127.0.0.1. C:\\DOCS holds a
-few files, a folder and one left out (*.BAK); EBACKUP.INF names the set and the Gateway, with NATFEATS=1 so the
+few files, a folder and one left out (*.BAK); EBACKUP.INF names the set and the Gateway, with NATFEATS=2 so the
 program says each job's end on the console ("EBACKUP job ...").
 
   1. ^B: the first backup, every file New and sent; on the Gateway its version with each file, byte for byte.
@@ -111,7 +111,7 @@ def main():
         if not local:
             r.extra += r.m.network()
         r.put(os.path.join(ROOT, "binary", "ebackup.prg"), "EBACKUP")
-        r.write("EBACKUP.INF", "[OPTIONS]\nATARI=Rig\nGATE=127.0.0.1\nGATEPORT=%d\nNATFEATS=1\n%s"
+        r.write("EBACKUP.INF", "[OPTIONS]\nATARI=Rig\nGATE=127.0.0.1\nGATEPORT=%d\nNATFEATS=2\n%s"
                                "[SET]\nNAME=Documents\nFOLDER=C:\\DOCS\nLEAVEOUT=*.BAK\nWHEN=hand\n%s" %
                 (port, "LOG=1\n" if os.environ.get("EB_LOG") == "1" else "", "TO=C:\\BACKUP\n" if local else ""))
         if local:

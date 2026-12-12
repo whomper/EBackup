@@ -173,7 +173,7 @@ static void set_opt(const char *k, const char *v)
 		opt.font_id = !strcmp(opt.font_name, "System") || !opt.font_name[0] ? 1 : 0;	/* 0: by name, later */
 	}
 	else if (!strcmp(k, "natfeats"))
-		opt.natfeats = inum(v, 0, 1, 0);
+		opt.natfeats = inum(v, 0, 2, 0);	/* 2: each row the panes draw too (the rigs that read them) */
 	else if (!strcmp(k, "window"))
 		shorts(v, &opt.main_x, 4);
 	else if (!strcmp(k, "panes"))
@@ -301,9 +301,10 @@ static void build_options(SBUF *b)
 	put_str(b, "the Gateway's address (aera-gateway install backup on the AERA Gateway)", "GATE", opt.gate);
 	put_fmt(b, "the Gateway's port for backups", "GATEPORT", "%u", opt.gateport);
 	put_fmt(b, "1 = write EBACKUP.LOG (Options > Write a log)", "LOG", "%d", opt.log);
-	/* only the test rigs write NATFEATS=1, in no Settings page; kept only where it was read (guidelines 6.5) */
+	/* only the test rigs write NATFEATS=1 or 2, in no Settings page; kept only where it was read (guidelines 6.5) */
 	if (opt.natfeats)
-		put_fmt(b, "1 = the emulator's console (NatFeats), for EBackup's test rigs only", "NATFEATS", "%d",
+		put_fmt(b, "1 = the emulator's console (NatFeats), 2 = each row drawn too, for EBackup's test rigs only",
+			"NATFEATS", "%d",
 			opt.natfeats);
 	put_str(b, "EBACKUP.PRG, where the accessory's Open EBackup finds it (written by EBackup)", "PROGRAM", opt.program);
 	if (opt.accmemkb)

@@ -109,8 +109,8 @@ static short read_versions(char *s, int file, const FSENT *now)
 				str_copy(r->text + strlen(r->text), "  on the Atari now", sizeof(r->text) - strlen(r->text));
 				marked = 1;
 			}
-			if (nf_on) {
-				char d[80];	/* for the rigs (NATFEATS=1 alone): the row as listed */
+			if (opt.natfeats >= 2) {
+				char d[80];	/* for the rigs that read them (NATFEATS=2): the row as listed */
 				snprintf(d, sizeof(d), "EBACKUP vrow %s\n", r->text);
 				nf_debug(d);
 			}

@@ -500,8 +500,9 @@ static void draw(WIN *w, GRECT *clip)
 				} else {
 					text_at(x0 + cs * cw, y, line, at < n ? at : n, cols - cs, fl | TX_LTR);
 				}
-				if (nf_on) {
-					/* for the rigs (NATFEATS=1 alone): the row as drawn after the name */
+				if (opt.natfeats >= 2) {
+					/* for the rigs that read them (NATFEATS=2): the row as drawn after the name; not at 1,
+					   the speed rig's, whose ^A it slowed (175 ms on the reference Falcon, 12 Dec 2026) */
 					char d[100];
 					snprintf(d, sizeof(d), "EBACKUP row %s|%.*s\n", e->name, at < n ? at : n, line);
 					nf_debug(d);

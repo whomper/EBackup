@@ -66,7 +66,7 @@ def main():
 
     try:
         r.put(os.path.join(ROOT, "binary", "ebackup.prg"), "EBACKUP")
-        r.write("EBACKUP.INF", "[OPTIONS]\nATARI=Falcon\nNATFEATS=1\nWINDOW=8,28,624,446\nPANES=200\n"
+        r.write("EBACKUP.INF", "[OPTIONS]\nATARI=Falcon\nNATFEATS=2\nWINDOW=8,28,624,446\nPANES=200\n"
                                "[SET]\nNAME=Home disk\nFOLDER=C:\\HOME\nLEAVEOUT=*.BAK *.TMP\nWHEN=daily 18:00\n"
                                "TO=C:\\BACKUP\n")
         os.makedirs(os.path.join(r.hd, "BACKUP"))
@@ -98,7 +98,7 @@ def main():
         out.append(("compare.png", r.shot("compare-raw")))
         # Restore... on MISC\\OVIM9.CFG, changed in each of the first weeks: 99, 334 and 637 bytes, the newest
         # the file on the Atari now. Up twice (Backspace) to the set's top, MISC its third folder (DOCS, GAMES,
-        # MISC); its row found in the rows the pane drew (NATFEATS=1), the first Down choosing the first
+        # MISC); its row found in the rows the pane drew (NATFEATS=2), the first Down choosing the first
         for k in ("BackSpace", "BackSpace", "Home", "Down", "Down"):
             r.key(k)
             time.sleep(2)
