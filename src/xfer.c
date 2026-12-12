@@ -386,12 +386,25 @@ static void stream_drop(BACKUP *b)
    the first part begins the request (the file's size its body's), the last ends it. The answer is read once the next
    file's request has begun (two in flight), as the pieces' were. No CRC here: the Gateway takes it as the file comes.
    A file that changed is noticed before its last part goes: its request dropped, so nothing of it is kept */
+/* a part's sending timed without the turns the machine had inside it (pf_idle, while the stack's output buffer was
+   full or an answer was awaited): what the step itself cost the processor */
+static unsigned long idle_ms;
+static void (*idle_was)(void);
+
+static void idle_timed(void)
+{
+	unsigned long t = pf_ms();
+	if (idle_was)
+		idle_was();
+	idle_ms += pf_ms() - t;
+}
+
 static int send_stream(BACKUP *b, SBUF *ans)
 {
 	SFILE *f = &b->scan.f[b->fi];
 	char q[QUERY];
 	long want = f->size - b->off, step, r;
-	unsigned long t;
+	unsigned long t, t0 = pf_ms();
 	int last;
 	step = b->io_step > 0 ? b->io_step : IO_MOST / 2;
 	if (!fs_keep_open || step > b->piece)
@@ -409,12 +422,6 @@ static int send_stream(BACKUP *b, SBUF *ans)
 				stream_drop(b);
 			again(b);
 			return 1;
-		}
-		if (fs_keep_open && want == step) {
-			if (t < IO_QUICK && step < IO_MOST && step * 2 <= b->piece)
-				b->io_step = step * 2;
-			else if (t > IO_SLOW && step > 2048)
-				b->io_step = step / 2;
 		}
 	}
 	last = b->off + want >= f->size;
@@ -449,11 +456,18 @@ static int send_stream(BACKUP *b, SBUF *ans)
 		hq.ctype = "application/octet-stream";
 		hq.timeout_ms = 30000;
 		t = pf_ms();
-		if (!http_send(&hq, err, sizeof(err)))
-			return fail(b, conn_stop ? XE_STOPPED : XE_GATE, err);
-		/* the last file's answer, now this one's request has begun */
-		if (b->pend && (r = piece_answer(b, ans)) <= 0)
+		idle_ms = 0;
+		idle_was = pf_idle;
+		pf_idle = idle_timed;
+		r = http_send(&hq, err, sizeof(err));
+		/* the last file's answer, now this one's request has begun (its wait the machine's turns too) */
+		if (r && b->pend && (r = piece_answer(b, ans)) <= 0) {
+			pf_idle = idle_was;
 			return r < 0 ? -1 : refused(b, ans);
+		}
+		pf_idle = idle_was;
+		if (!r)
+			return fail(b, conn_stop ? XE_STOPPED : XE_GATE, err);
 		b->p_last = 1;
 		b->p_fi = fi;
 		b->p_n = 0;
@@ -466,10 +480,26 @@ static int send_stream(BACKUP *b, SBUF *ans)
 		snprintf(q, sizeof(q), "%s/v1/put", b->base);
 		memset(&hq, 0, sizeof(hq));
 		hq.url = q;
-		if (!http_send_more(&hq, (const char *)b->buf, want, err, sizeof(err))) {
+		idle_ms = 0;
+		idle_was = pf_idle;
+		pf_idle = idle_timed;
+		r = http_send_more(&hq, (const char *)b->buf, want, err, sizeof(err));
+		pf_idle = idle_was;
+		if (!r) {
 			b->pend = 0;		/* (its connection dropped with it) */
 			return fail(b, conn_stop ? XE_STOPPED : XE_GATE, err);
 		}
+	}
+	/* the next part's size by what this step cost the processor, its turns inside it left out: as much as a slice
+	   holds. A stack that copies each byte as it is handed (FAKESTNG, a card fed by the CPU) costs more a byte than
+	   the disk: 16 KB took an emulated Falcon's stand-in 315 ms in one call (12 Dec 2026) */
+	if (fs_keep_open && want == step) {
+		unsigned long busy = pf_ms() - t0;
+		busy = busy > idle_ms ? busy - idle_ms : 0;
+		if (busy < (unsigned long)eb_slice_ms / 2 && step < IO_MOST && step * 2 <= b->piece)
+			b->io_step = step * 2;
+		else if (busy > eb_slice_ms && step > 1024)
+			b->io_step = step / 2;
 	}
 	b->off += want;
 	b->bytes_sent += want;
