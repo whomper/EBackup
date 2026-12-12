@@ -3,7 +3,8 @@
 # Copyright (C) 2026 AERA | Erez Yaary
 """Where EBackup's slow actions spend their time, by function (common/tests/speed/gemprof.py): the program in
 Hatari's CPU profiler, from the key to its next event call, with speed.py's world (a backupgate here, C:\\MANY's
-300 files in 6 folders). After a Compare of MANY: ^A, Backspace, Return, Tab, the next set, the set's dialog.
+300 files in 6 folders). After a Compare of MANY: ^A, Backspace, Return, Tab, the next set, the set's dialog; then the set Drive (MANY to
+C:\\BACKUP) backed up, and again after 30 of its files changed.
 
     gemprof.py WORK [MACHINE]          (ST:mono by default)
 """
@@ -55,7 +56,9 @@ def main():
                         os.path.join(r.hd, "EBACKUP", "EBACKUP.PRG")], check=True)
         r.write("EBACKUP.INF", "[OPTIONS]\nATARI=Prof\nGATE=127.0.0.1\nGATEPORT=%d\nNATFEATS=1\n"
                                "[SET]\nNAME=Many\nFOLDER=C:\\MANY\nWHEN=hand\n"
-                               "[SET]\nNAME=Letters\nFOLDER=C:\\LETTERS\nWHEN=hand\n" % port)
+                               "[SET]\nNAME=Letters\nFOLDER=C:\\LETTERS\nWHEN=hand\n"
+                               "[SET]\nNAME=Drive\nFOLDER=C:\\MANY\nWHEN=hand\nTO=C:\\BACKUP\n" % port)
+        os.makedirs(os.path.join(r.hd, "BACKUP"))
         rnd = random.Random(1)
         for k in range(6):
             sub = os.path.join(r.hd, "MANY", "DIR%d" % k)
@@ -75,9 +78,22 @@ def main():
                 ("up", "Backspace: up", lambda: r.key("BackSpace"), 8),
                 ("tabsets", "Tab to the sets", lambda: r.key("Tab"), 8),
                 ("next", "the next set", lambda: r.key("Down"), 8),
-                ("dialog", "^I: the set's dialog", lambda: r.key("ctrl+i"), 10)]
+                ("dialog", "^I: the set's dialog", lambda: r.key("ctrl+i"), 10),
+                ("undo", "the dialog closed", lambda: r.key("Escape"), 8),
+                ("tosets", "the set Drive", lambda: r.key("Down"), 8),
+                ("drive", "^B: to the drive, 300 files", lambda: r.key("ctrl+b"), 90),
+                ("changed", "^B: to the drive, 30 changed", lambda: (touch30(), r.key("ctrl+b")), 40)]
+
+        def touch30():
+            """30 of MANY's files a little longer, as speed.py's "30 changed" """
+            for k in range(6):
+                sub = os.path.join(r.hd, "MANY", "DIR%d" % k)
+                for n in sorted(os.listdir(sub))[:5]:
+                    with open(os.path.join(sub, n), "ab") as f:
+                        f.write(b"more")
+
         for key, what, do, settle in acts:
-            if only and key not in only and key not in ("compare", "tab"):
+            if only and key not in only and key not in ("compare", "tab", "drive"):
                 do()
                 time.sleep(settle)
                 continue
