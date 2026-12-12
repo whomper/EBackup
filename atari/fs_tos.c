@@ -135,7 +135,11 @@ int fs_clear_archive(const char *path, long size, unsigned short date, unsigned 
 {
 	void *old = Fgetdta();
 	long r, a;
-	fs_close_all();
+	/* its own kept handles closed, the next file's (opened early) left open */
+	if (kr.h >= 0 && !strcmp(kr.path, path))
+		kept_close(&kr);
+	if (kw.h >= 0 && !strcmp(kw.path, path))
+		kept_close(&kw);
 	Fsetdta(&dta);
 	r = Fsfirst(path, FA_RDONLY | FA_HIDDEN | FA_SYSTEM);
 	Fsetdta(old);

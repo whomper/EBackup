@@ -174,6 +174,17 @@ $(OBJDIR)/prof/ebackup.elf: $(PROFOBJS) $(OBJDIR)/version.o common/atari/link.ld
 $(OBJDIR)/prof/EBACKUP.PRG: $(OBJDIR)/prof/ebackup.elf common/tools/elf2tos.py
 	PRGFLAGS=7 python3 common/tools/elf2tos.py $< $@
 
+# make build/nokeep/EBACKUP.PRG: the profiled build reading as the accessory does on a single-tasking TOS, each
+# read opening its file and seeking (fs_keep_open left 0): tests/hatari/bigfile_test.py times that way of reading
+NKOBJS := $(patsubst $(OBJDIR)/main.o,$(OBJDIR)/nokeep/main.o,$(PROFOBJS))
+$(OBJDIR)/nokeep/main.o: ui/main.c $(HDRS)
+	mkdir -p $(OBJDIR)/nokeep
+	$(CC) $(CFLAGS) -DEB_TEST_NO_KEEP -c -o $@ $<
+$(OBJDIR)/nokeep/ebackup.elf: $(NKOBJS) $(OBJDIR)/version.o common/atari/link.ld
+	$(CC) $(LDFLAGS) -o $@ $(NKOBJS) $(OBJDIR)/version.o -lgcc
+$(OBJDIR)/nokeep/EBACKUP.PRG: $(OBJDIR)/nokeep/ebackup.elf common/tools/elf2tos.py
+	PRGFLAGS=7 python3 common/tools/elf2tos.py $< $@
+
 # the FireBee edition (every app native on the FireBee, decided 22 Nov 2026; the guidelines, 7.4): every object
 # of ebackup.elf built again as ColdFire code (-mcpu=5475) by common's mkfirebee.py, from these very rules
 binary/firebee/ebackup.prg: $(OBJDIR)/ebackup.elf common/tools/mkfirebee.py common/atari/cpucheck_cf.S common/atari/ll64.c

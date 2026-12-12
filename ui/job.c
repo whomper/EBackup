@@ -587,9 +587,10 @@ static void finished(int r)
 		if (job.opens) {
 			/* and between them: the disk (a read, each a file's opening) and the CRC */
 			char n[160];
-			snprintf(n, sizeof(n), "reading %lu.%lu s (%ld reads, the last %ld KB), the CRC %lu.%lu s",
-				 job.rd_ms / 1000, job.rd_ms / 100 % 10, job.opens,
-				 (job.io_step ? job.io_step : job.read_step) >> 10, job.crc_ms / 1000, job.crc_ms / 100 % 10);
+			snprintf(n, sizeof(n), "reading %lu.%lu s (%ld reads, the last %ld KB), the CRC %lu.%lu s; %ld pieces "
+				 "read while an answer was awaited", job.rd_ms / 1000, job.rd_ms / 100 % 10, job.opens,
+				 (job.io_step ? job.io_step : job.read_step) >> 10, job.crc_ms / 1000, job.crc_ms / 100 % 10,
+				 job.ahead_used);
 			conn_log("EBACKUP", " -- ", n, (long)strlen(n));
 		}
 	}

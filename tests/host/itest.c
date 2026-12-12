@@ -452,14 +452,32 @@ int main(int argc, char **argv)
 		bk_free(&b);
 	}
 
-	/* 7. "Clear the archive bit" off: the bits stay; a piece read 5000 bytes a step (the UI's read_step) */
+	/* 7. "Clear the archive bit" off: the bits stay; a piece's CRC 5000 bytes a step (the UI's read_step) */
 	files();
 	read_step = 5000;
 	CHECK(backup(&b, "KeepBits", 0, 32768, 0) == 0 && b.files_sent == 5);
+	/* the files not kept open (fs_keep_open 0, as the accessory on a single-tasking TOS): a piece in one read,
+	   not 5000 bytes a read, so a seek a piece (BUDGET.XLS 4, NOTES.DOC, L\x82TTRE.TXT and EMAIL.ACC 1 each) */
+	CHECK(b.opens == 7);
 	CHECK(fake_find("C:\\DOCS\\BUDGET.XLS")->attr & FA_ARCH);
 	CHECK(same_bytes("KeepBits", b.version, "C:\\DOCS\\BUDGET.XLS"));
 	read_step = 0;
 	bk_free(&b);
+
+	/* 7b. a file kept open from read to read (the program's way, fs_keep_open): each next piece read and checked
+	   while the Gateway's answer to the one before is awaited, into a buffer of its own; byte for byte the same */
+	if (!local) {
+	files();
+	fs_keep_open = 1;
+	read_step = 2048;
+	CHECK(backup(&b, "Ahead", 1, 8192, 0) == 0 && b.files_sent == 5 && b.ahead != 0);
+	CHECK(b.ahead_used == 12);	/* BUDGET.XLS's 13 pieces: each after the first read ahead */
+	CHECK(same_bytes("Ahead", b.version, "C:\\DOCS\\BUDGET.XLS"));
+	CHECK(same_bytes("Ahead", b.version, "C:\\DOCS\\NOTES.DOC"));
+	read_step = 0;
+	fs_keep_open = 0;
+	bk_free(&b);
+	}
 
 	/* 8. a file the Gateway has in no version (the versions removed by hand): sent when commit says so (the
 	   Gateway's: a drive's store trusts its LATEST, so as not to look at every file each backup) */

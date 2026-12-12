@@ -15,7 +15,9 @@ It backs the set up and reads the engine's lines in EBACKUP.LOG: the whole time,
 count of reads. With the file kept open from read to read (fs_keep_open) the reading takes about as long at the
 file's end as at its start, and its time grows with the file's size, not with its square.
 
-    bigfile_test.py WORK [PRG]        PRG: binary/ebackup.prg by default
+    bigfile_test.py WORK [PRG]        PRG: binary/ebackup.prg by default; build/prof/EBACKUP.PRG or
+                                      build/nokeep/EBACKUP.PRG (the accessory's way on a single-tasking TOS) for
+                                      the job's turns too
 """
 import os
 import re
@@ -104,6 +106,12 @@ def main():
               (int(ms.group(1)) / 1000, (BIG_MB << 10) * 1000 // max(1, int(ms.group(1))), m.group(1), m.group(2),
                m.group(3)))
     check(m is not None, "EBACKUP.LOG has the reading's line")
+    # with a profiled build (build/prof, build/nokeep): the longest turn of the job, against a job's limit
+    gaps = [int(g) for g in re.findall(r"AESGAP (\d+) ms job", r.console())]
+    if gaps:
+        print("the job's longest turn %d ms (%d of its turns %d ms or more)" %
+              (max(gaps), sum(g > speed.JOB_030 for g in gaps), speed.JOB_030 + 5))
+        check(max(gaps) <= speed.JOB_030, "the job's turns within %d ms" % speed.JOB_030)
     print("all passed" if not failed else "%d failed" % failed)
     sys.exit(1 if failed else 0)
 
