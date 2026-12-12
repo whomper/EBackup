@@ -34,6 +34,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "ui.h"
+#include "tosflush.h"
 #include "tos.h"
 #include "alert.h"
 #include "dialog.h"
@@ -283,6 +284,7 @@ static void settings(void)
 	/* under MiNT the accessory is a process of its own, and its files stay its own between events; on a
 	   single-tasking TOS they belong to whichever program runs, so each read opens and closes its file */
 	fs_keep_open = get_cookie(0x4D694E54L) != 0;	/* MiNT */
+	pf_flush = tos_flush;	/* EBACKUP.INF's rename on its disk at once, under EmuTOS too (futil's hook) */
 }
 
 /* its memory ran out: more next boot (the guidelines, 2.1), said once */
@@ -591,6 +593,8 @@ static void finished(int r)
 			 job.files_sent, job.bytes_sent, last_line, last_detail);
 		pf_debug(t);
 	}
+	if (job_set && job_set->dest[0])
+		tos_flush(job_set->dest);	/* the store's last renames on its disk (EmuTOS holds them: 12 Dec 2026) */
 	bk_free(&job);
 	job_set = 0;
 	conn_stop = 0;

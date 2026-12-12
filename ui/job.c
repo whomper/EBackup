@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "ui.h"
+#include "tosflush.h"
 #include "conn.h"
 #include "http.h"
 #include "localgate.h"
@@ -574,6 +575,8 @@ static void finished(int r)
 		t[0] = 0;
 	}
 	main_status(t, -1);
+	if (what != C_COMPARE && job_set->dest[0])
+		tos_flush(job_set->dest);	/* the store's last renames on its disk (EmuTOS holds them: 12 Dec 2026) */
 	if (what != C_COMPARE) {
 		log_end(t, job.bytes_sent, send_at ? pf_ms() - send_at : pf_ms() - started);
 		if (job.ex_n) {
@@ -677,6 +680,14 @@ static void r_finished(int r)
 		t[0] = 0;
 	}
 	main_status(t, -1);
+	/* the files restored, on their disks (EmuTOS holds a rename's directory sector: 12 Dec 2026) */
+	if (rwhere[0])
+		tos_flush(rwhere);
+	else {
+		short i;
+		for (i = 0; i < job_set->nfolder; i++)
+			tos_flush(job_set->folder[i]);
+	}
 	log_end(t, (unsigned long)rjob.bytes_done, pf_ms() - started);
 	{
 		char n[260];

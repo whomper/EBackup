@@ -40,7 +40,7 @@ LDFLAGS := -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/ata
 # the engine (src/, no GEM: also built for this computer), the Atari runtime
 # and the GEM side; the lists grow with phase 1
 CORE    := manifest scan store xfer restore localgate sched crc32 http conn inflate tls_none util dirlist futil
-ATARI   := libc tos gem fs_tos dirread plat_tos net_tos sting crash bigbuf
+ATARI   := libc tos gem fs_tos dirread plat_tos net_tos sting crash bigbuf tosflush
 UI      := main win draw font colours sets files job dialogs versions about ebwords \
            text panebar arrowed click iconify offdraw offpage dialog popup mbar aboutbox aboutline alert field \
            clip clipedit dd hebkey tooltip progbar theme help av notify settings dlgbuild filepick fsel bidi fontsel \
@@ -57,7 +57,7 @@ all: binary/ebackup.prg binary/ebackup.acc binary/firebee/ebackup.prg binary/fir
 # (build/acc) without the program's dialog flags, each function in a section of its own so the linker leaves
 # out what it never calls; a stack of 16 KB
 ACCDIR  := build/acc
-ACCOBJ  := sting_s nf manifest scan store xfer localgate sched crc32 http conn inflate tls_none util dirlist futil \
+ACCOBJ  := sting_s nf manifest scan store xfer localgate sched crc32 http conn inflate tls_none util dirlist futil tosflush \
            libc tos gem fs_tos dirread plat_tos net_tos sting bigbuf \
            ebackacc ebwords notify aboutline aboutbox av alert dialog dlgbuild accmem bgwork twin busy field clip clipedit \
            text click cpucheck crash crash_s bidi

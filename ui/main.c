@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "ui.h"
+#include "tosflush.h"
 #include "offpage.h"
 #include "panebar.h"
 #include "colours.h"
@@ -603,6 +604,7 @@ int app_main(void)
 		}
 	}
 	nf_on = opt.natfeats;
+	pf_flush = tos_flush;	/* EBACKUP.INF's rename on its disk at once, under EmuTOS too (futil's hook) */
 #ifndef EB_TEST_NO_KEEP
 	fs_keep_open = 1;	/* the program's own files: a file read on from read to read, not sought each time */
 #endif

@@ -97,10 +97,10 @@ def main():
         r.m.stop()
     check(line and " r=0 " in line and " sent=1 " in line, "the big file backed up (%s)" % line)
     names = subprocess.run(["mdir", "-b", "-i", img + "@@1M", "::/"], capture_output=True, text=True).stdout
-    # the settings kept: EBACKUP.INF, or the EBACKUP.IN$ the next start takes (EmuTOS 1.4 keeps a rename's directory
-    # sector in its buffers until a Dfree or another write, and Hatari stops before either: 12 Dec 2026)
-    check("EBACKUP.INF" in names.upper() or "EBACKUP.IN$" in names.upper(),
-          "C:\\EBACKUP.INF (or its EBACKUP.IN$) on the disk (%s)" % " ".join(names.split()))
+    # EBACKUP.INF renamed into place on the disk: EmuTOS 1.4 keeps a rename's directory sector in its buffers until
+    # a Dfree or another write, and pf_flush (common's tos_flush) does the Dfree (12 Dec 2026)
+    check("EBACKUP.INF" in names.upper() and "EBACKUP.IN$" not in names.upper(),
+          "C:\\EBACKUP.INF saved on the disk, no EBACKUP.IN$ left (%s)" % " ".join(names.split()))
     if trace:
         for l in r.console().splitlines():
             if re.search(r"Frename|Fdelete|EBACKUP\.IN", l):
