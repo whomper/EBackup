@@ -259,6 +259,11 @@ static BACKUP *ahead_b;
 static long ahead_from, ahead_n;	/* where the next piece starts in the file, and its size (0: the next file) */
 static void (*ahead_was)(void);
 static int ahead_opened;
+/* the request handed to the network whole: conn_bytes_out from ahead_out0 on reaches ahead_need (its body and at
+   least its first line). Before that, the read ahead waits: done while the piece was still going out, it kept
+   the network waiting, and a piece arrived at the Gateway more slowly than with no read ahead at all (12 Dec
+   2026) */
+static long ahead_out0, ahead_need;
 
 /* the file sent after this one, without next_file's doings: -1 none */
 static long next_index(BACKUP *b)
@@ -274,6 +279,8 @@ static void ahead_idle(void)
 {
 	BACKUP *b = ahead_b;
 	unsigned long t;
+	if (b && conn_bytes_out - ahead_out0 < ahead_need)
+		b = 0;			/* still going out: only the machine's turn */
 	if (b && !ahead_n && !ahead_opened) {
 		long i = next_index(b);
 		ahead_opened = 1;
@@ -344,8 +351,9 @@ static int send_piece(BACKUP *b, SBUF *ans)
 		unsigned long t;
 		long want = n - b->io, c;
 		/* a read when what is read is all checked: as much as the disk gives quickly (an open on a real
-		   disk costs a directory search; 8 a piece of 32 KB took the owner's Falcon ~215 ms between pieces,
-		   9 Dec 2026), then the CRC of what is read, a read_step at a time, while the slice lasts */
+		   disk costs a directory search, and 8 reads a piece of 32 KB cost a Falcon's hard disk more than the
+		   piece's sending; 9 Dec 2026), then the CRC of what is read, a read_step at a time, while the slice
+		   lasts */
 		if (b->rd >= b->io && want > 0) {
 			long step = b->io_step > 0 ? b->io_step : b->read_step;
 			/* a file not kept open (the accessory on a single-tasking TOS) is sought again at each read, and
@@ -423,6 +431,8 @@ static int send_piece(BACKUP *b, SBUF *ans)
 		b->ahead_io = b->ahead_rd = 0;
 		b->ahead_bad = 0;
 		b->ahead_crc = b->crc;
+		ahead_out0 = conn_bytes_out;
+		ahead_need = n + (long)strlen(q);
 		ahead_was = pf_idle;
 		pf_idle = ahead_idle;
 	}

@@ -44,8 +44,8 @@ int fs_list(const char *dir, int (*fn)(void *u, const FSENT *e), void *u)
 
 /* a file kept open from one read (or write) to the next where fs_keep_open allows it: an Fseek far into a big
    file follows its clusters from the start, so a read that opened the file each time cost more the further in
-   it was (a 13 MB file on the owner's Falcon: 136 ms between pieces at its start, 730 ms at 6 MB; 10 Dec
-   2026). One for reading, one for writing; each closed before anything else is done to its file */
+   it was (a 6 MB file from an emulated Falcon's IDE disk: 202 s, 28 s kept open; 10 Dec 2026). One for
+   reading, one for writing; each closed before anything else is done to its file */
 int fs_keep_open;
 
 typedef struct {
