@@ -448,7 +448,22 @@ static void t_eplay(void)
 		check(http_send(&a1, err, sizeof(err)) && !http_send_more(&a1, p1, 6000, err, sizeof(err)) &&
 		      !http_send_more(&a1, p1 + 1000, 10, err, sizeof(err)),
 		      "parts: more than is left refused, the line dropped");
+		/* A whole, B in parts: A's answer read while B's body is still being sent; B's refused till it ends */
+		reset();
+		script(0, "HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nat 6000\n"
+			  "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nat 12000\n", -1);
 		a1.post_now = 0;
+		a2.post_now = 2000;
+		sb_reset(&b);
+		check(http_send(&a1, err, sizeof(err)) && http_send(&a2, err, sizeof(err)) &&
+		      http_recv(&a1, &b, 1000, &rs, err, sizeof(err)) && !strcmp(b.s, "at 6000\n"),
+		      "parts: an earlier request's answer read while the next one's body is still being sent");
+		sb_reset(&b);
+		check(!http_recv(&a2, &b, 1000, &rs, err, sizeof(err)) &&
+		      http_send_more(&a2, p2 + 2000, 4000, err, sizeof(err)) &&
+		      http_recv(&a2, &b, 1000, &rs, err, sizeof(err)) && !strcmp(b.s, "at 12000\n"),
+		      "parts: its own answer refused till its body ends, then read");
+		a2.post_now = 0;
 	}
 
 	/* a POST redirected: 302 a GET, without the key on another host */

@@ -909,7 +909,9 @@ int http_recv(const HTTPREQ *q, SBUF *body, long max, HTTPRESP *rs, char *err, i
 		snprintf(err, (size_t)errlen, "not an address %s can fetch", app());
 	else if ((k = pipe_kept(&w->p)) < 0)
 		str_copy(err, "the server closed the connection", errlen);
-	else if (http_kept[k].more > 0)
+	else if (http_kept[k].more > 0 && http_kept[k].pending <= 1)
+		/* the oldest answer is the one whose body isn't all sent; with more pending it is an earlier one's,
+		   whose body went whole (http_send refuses a new request while one is short) */
 		str_copy(err, "the request's body isn't all sent", errlen);
 	else {
 		http_kept[k].pending--;
