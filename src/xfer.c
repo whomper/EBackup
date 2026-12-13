@@ -425,11 +425,13 @@ static int send_stream(BACKUP *b, SBUF *ans)
 			return 1;	/* handed over at the next step */
 		/* (a small file read whole: its request in the same step, as its read was short) */
 	}
-	want = b->part;
-	b->part = 0;
+	want = b->part - b->part_at;
+	if (b->off == 0 && want > 2048)
+		want = 2048;	/* (the request's step has its connection and the last file's answer to bear: 2 KB of it) */
 	last = b->off + want >= f->size;
 	if (last) {
 		FSENT now;
+		b->part = b->part_at = 0;
 		if (fs_stat(f->path, &now) < 0 || now.size != f->size || now.date != f->date || now.time != f->time) {
 			/* it changed (or went) while it was read: from its start once more, nothing of it kept */
 			if (b->off > 0)
@@ -453,7 +455,7 @@ static int send_stream(BACKUP *b, SBUF *ans)
 		memset(&hq, 0, sizeof(hq));
 		hq.url = q;
 		hq.flags = HTTP_ANY;
-		hq.post = want ? (const char *)b->buf : "";
+		hq.post = want ? (const char *)b->buf + b->part_at : "";
 		hq.post_len = f->size;
 		hq.post_now = want;
 		hq.ctype = "application/octet-stream";
@@ -477,7 +479,7 @@ static int send_stream(BACKUP *b, SBUF *ans)
 		snprintf(q, sizeof(q), "%s/v1/put", b->base);
 		memset(&hq, 0, sizeof(hq));
 		hq.url = q;
-		r = http_send_more(&hq, (const char *)b->buf, want, err, sizeof(err));
+		r = http_send_more(&hq, (const char *)b->buf + b->part_at, want, err, sizeof(err));
 		if (!r) {
 			b->pend = 0;		/* (its connection dropped with it) */
 			return fail(b, conn_stop ? XE_STOPPED : XE_GATE, err);
@@ -485,6 +487,9 @@ static int send_stream(BACKUP *b, SBUF *ans)
 	}
 	b->off += want;
 	b->bytes_sent += want;
+	b->part_at += want;
+	if (b->part_at >= b->part)
+		b->part = b->part_at = 0;	/* (the next step reads) */
 	if (last) {
 		b->p_sent = pf_ms();
 		next_file(b);

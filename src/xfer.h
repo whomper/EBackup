@@ -110,6 +110,7 @@ typedef struct {
 	short hello;			/* its version asked */
 	long p_size;			/* the file in flight's size, for the log */
 	long part;			/* a whole file's part read and not yet handed over (the step after its read) */
+	long part_at;			/* how much of it is handed over */
 	char why[160];			/* its words, or http.c's */
 } BACKUP;
 
