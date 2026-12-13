@@ -351,7 +351,9 @@ class Partial:
 
     def mark_safe(self, p, entry):
         with open(os.path.join(self.dir, "SAFE"), "a", encoding="latin-1", newline="\n") as f:
-            if BOOT_ID and self.dir not in _booted:
+            # a new SAFE (a commit or an abort removes the backup's folder, and the next one in the same run makes
+            # another) has its own "#boot" line too
+            if BOOT_ID and (self.dir not in _booted or f.tell() == 0):
                 f.write("#boot %s\n" % BOOT_ID)    # (the lines after it written since this start of the computer)
                 _booted.add(self.dir)
             f.write("%d\t%d\t%d\t%d\t%08x\t%s\n" % (entry + (p,)))

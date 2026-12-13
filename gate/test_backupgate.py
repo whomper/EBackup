@@ -347,6 +347,28 @@ class Gate(unittest.TestCase):
         self.assertEqual((st, out), (409, b"missing 1\nC:\\BAD.TXT\n"))
         self.req("POST", "/v1/abort?" + q(a=a, s=s), b"")
 
+    def test_each_new_safe_has_its_boot_line(self):
+        """a commit removes the backup's folder; the next backup in the same run makes a new SAFE, which starts with
+        this start's "#boot" line too (else its lines would be trusted on size alone after a power cut)"""
+        a, s = "Falcon", "Daily"
+        files = {"C:\\D.TXT": (b"day one", 1, 1)}
+        path = os.path.join(self.store, a, s, backupgate.PARTIAL, "SAFE")
+        for day in (b"day one", b"day two!"):
+            files["C:\\D.TXT"] = (day, 1, len(day))
+            self.req("POST", "/v1/begin?" + q(a=a, s=s), b"")
+            self.assertEqual(self.put_file(a, s, "C:\\D.TXT", day, 1, len(day)), (200, b"safe\n"))
+            with open(path, "rb") as f:
+                self.assertTrue(f.read().startswith(b"#boot "), day)
+            self.assertEqual(self.backup(a, s, files, send=())[0], 200)
+        self.req("POST", "/v1/begin?" + q(a=a, s=s), b"")
+        self.assertEqual(self.put_file(a, s, "C:\\E.TXT", b"e"), (200, b"safe\n"))
+        self.req("POST", "/v1/abort?" + q(a=a, s=s), b"")
+        self.req("POST", "/v1/begin?" + q(a=a, s=s), b"")
+        self.assertEqual(self.put_file(a, s, "C:\\E.TXT", b"e"), (200, b"safe\n"))
+        with open(path, "rb") as f:
+            self.assertTrue(f.read().startswith(b"#boot "), "after an abort")
+        self.req("POST", "/v1/abort?" + q(a=a, s=s), b"")
+
     def test_a_lost_safe_line_brings_the_file_again_through_the_commit(self):
         """SAFE's last line lost (a power cut before the commit's sync): the file is in no version and not safe, so
         commit says it is missing, and the Atari sends it whatever its archive bit (EBackup's itest 8)"""
