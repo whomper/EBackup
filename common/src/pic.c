@@ -203,6 +203,8 @@ typedef struct {
 	void (*row)(void *u, long y, const unsigned short *px, const unsigned char *alpha);
 	void *ru;
 	long next;			/* rows mode: the next row to hand on */
+	long made;			/* the picture's rows made, from the top (what a JPEG
+					   stopped part way leaves to clear: pic_decode) */
 } SCALER;
 
 /* where row y is in the picture: in rows mode the picture is one row */
@@ -333,6 +335,8 @@ static void flush_in(SCALER *s, long dy)
 {
 	long x, i = AT(s, dy);
 	unsigned long *q = s->sum;
+	if (dy >= s->made)
+		s->made = dy + 1;
 	if (recip[2] == 0)
 		for (x = 2; x < 258; x++)
 			recip[x] = (unsigned short) ((65536L + x / 2) / x);
@@ -488,6 +492,7 @@ static int sc_row_rgb(SCALER *s, const unsigned char *rgb)
 		/* solid, for when clear rows follow (a JPEG cut short) */
 		if (s->pic->alpha != NULL)
 			memset(s->pic->alpha + at, 255, (size_t) w);
+		s->made = s->y + 1;
 		handed(s, s->y);
 		s->y++;
 		return 1;
@@ -576,6 +581,7 @@ rgba:
 			}
 		if (all != 255)
 			s->any_alpha = 1;
+		s->made = s->y + 1;
 		handed(s, s->y);
 		s->y++;
 		return 1;
@@ -651,6 +657,7 @@ static void sc_rows(SCALER *s)
 					if (s->pic->alpha != NULL)
 						memcpy(s->pic->alpha + dy * w, s->pic->alpha + dy0 * w, (size_t) w);
 				}
+			s->made = dy1;
 		} else if (s->s16) {
 			memset(s->sum16, 0, (size_t) w * 3 * sizeof *s->sum16);
 			s->ny = 0;
@@ -1539,8 +1546,12 @@ static int decode_dsp(DSPJ *dj, PIC *p, SCALER *sc, int *why)
 			/* a turn every 8 MCUs inside a wide row too (a 500-wide cover at
 			   2/8 left 75 ms between turns on a stock Falcon: EPlay, 3 Nov
 			   2026); the DSP waits for the next scan words meanwhile, as it
-			   does between rows */
-			if (pic_poll != NULL && (mx & 7) == 7 && mx + 1 < mcols && !pic_dsp_failed && !pic_poll()) {
+			   does between rows. From a progressive JPEG's coefficients a
+			   turn every MCU: each is up to 6 blocks of 65 words from the
+			   68030, and 8 of them were the longest stretch of its decode
+			   (30 ms on Hatari's Falcon, about 115 ms reported of a stock
+			   Falcon for a 572 by 429 photo; tests/pic/hatari, 13 Dec 2026) */
+			if (pic_poll != NULL && (coefs || (mx & 7) == 7) && mx + 1 < mcols && !pic_dsp_failed && !pic_poll()) {
 				*why = PIC_STOPPED;
 				goto out;
 			}
@@ -1562,6 +1573,8 @@ static int decode_dsp(DSPJ *dj, PIC *p, SCALER *sc, int *why)
 		}
 	}
 	ok = 1;
+	if (band == NULL && !rows_mode)
+		sc->made = p->h;	/* (each row of the picture from the DSP itself) */
 out:
 	pic_dsp->end(ok && !pic_dsp_failed);
 	if (dj->on != NULL)
@@ -1654,10 +1667,22 @@ static int dsp_close(const PIC *a, const PIC *b)
 	return sum <= n * 3;		/* a step in each component at most, on the whole */
 }
 
+/* the check takes the program's turns but isn't stopped by one: a stop
+   there gave the check's picture back unmade, which made the DSP's verdict
+   "no" for good, and every picture after went to the CPU (EChat's photos,
+   13 Dec 2026). The stop is held (dsp_check_poll) and taken by the
+   picture that asked for the check, once the check has its answer */
+static int (*dsp_check_was)(void);
+static int dsp_check_stop;
+static int dsp_check_poll(void);
+
 static int dsp_check(void)
 {
 	static const short size[2][2] = { { 32, 24 }, { 10, 7 } };
 	int s, ok = 1, why;
+	dsp_check_was = pic_poll;
+	if (pic_poll != NULL)
+		pic_poll = dsp_check_poll;
 	for (s = 0; s < 2 && ok; s++) {
 		PIC *a, *b;
 		dsp_testing = 1;
@@ -1669,16 +1694,25 @@ static int dsp_check(void)
 		pic_free(b);
 	}
 	dsp_testing = 0;
+	pic_poll = dsp_check_was;
 	return ok;
 }
 
-static int dsp_usable(void)
+/* 1 the DSP may take the picture; 0 not, and *stopped set when a turn in
+   the check said stop (the picture is then stopped, PIC_STOPPED) */
+static int dsp_usable(int *stopped)
 {
+	*stopped = 0;
 	if (pic_dsp == NULL || dsp_state < 0 || dsp_testing == 2)
 		return 0;
 	if (dsp_testing == 1 || dsp_state > 0)
 		return 1;
+	dsp_check_stop = 0;
 	dsp_state = dsp_check() ? 1 : -1;
+	if (dsp_check_stop) {
+		*stopped = 1;
+		return 0;
+	}
 	return dsp_state > 0;
 }
 
@@ -1990,9 +2024,13 @@ static int jpeg_on_dsp(JH *j, PIC *p, SCALER *sc, int w, int h,
 		       void (*row)(void *u, long y, const unsigned short *px, const unsigned char *alpha), void *ru, int *why)
 {
 	DSPJ dj;
-	int ok;
-	if (!dsp_usable())
-		return -1;
+	int ok, stopped;
+	if (!dsp_usable(&stopped)) {
+		if (!stopped)
+			return -1;
+		*why = PIC_STOPPED;
+		return 0;
+	}
 	if (!jh_read(j)) {
 		*why = PIC_DAMAGED;
 		return j->over ? -2 : -1;	/* (TJpgDec, from the replay, says what is wrong) */
@@ -2184,7 +2222,11 @@ static int decode_lj(const unsigned char *d, long n, PIC *p, SCALER *sc, int *wh
 {
 	LJ *j;
 	long y, x;
-	int k, ok = 0, dsp = may && dsp_usable();
+	int k, ok = 0, stopped = 0, dsp = may && dsp_usable(&stopped);
+	if (stopped) {
+		*why = PIC_STOPPED;
+		return 0;
+	}
 	j = calloc(1, sizeof *j);
 	if (j == NULL) {
 		*why = PIC_MEMORY;
@@ -3105,13 +3147,14 @@ PIC *pic_decode(const unsigned char *d, long n, int w, int h, long max_px, int *
 	if (p->px == NULL || p->alpha == NULL) {
 		*why = PIC_MEMORY;
 	} else {
-#ifdef PIC_LIBJPEG
-		/* libjpeg gives every row (grey past the end of a JPEG cut
-		   short), and its pixels are solid: nothing to clear (a 480 x
-		   320 photo's 460 KB were 4% of its time on a Falcon) */
-		if (kind != PIC_JPEG)
-#endif
-		{
+		/* a JPEG's decode writes every row (libjpeg's grey past the
+		   end of one cut short, TJpgDec's clear rows; the DSP's), its
+		   pixels solid: nothing to clear first (a 480 x 320 photo's 460
+		   KB were 4% of its time on a Falcon with libjpeg; with TJpgDec
+		   and the DSP, a 572 x 429 one's first turn 105 ms of Hatari's
+		   Falcon, 10 without it: tests/pic/hatari --tjdsp). What one
+		   stopped part way didn't reach is cleared after it */
+		if (kind != PIC_JPEG) {
 			memset(p->alpha, 0, (size_t) w * h);
 			memset(p->px, 0, (size_t) w * h * 2);
 		}
@@ -3134,6 +3177,17 @@ PIC *pic_decode(const unsigned char *d, long n, int w, int h, long max_px, int *
 		/* fewer rows came than the header said: the last one made */
 		flush(&sc, sc.dy);
 	}
+#ifndef PIC_LIBJPEG
+	if (ok && kind == PIC_JPEG && sc.made < h) {
+		/* the rows a JPEG's decode didn't reach (TJpgDec's clear rows
+		   after one cut short, stopped by a turn), clear as they were
+		   before it skipped the memset (libjpeg's builds give every
+		   row: its own writes aren't counted in sc.made) */
+		memset(p->px + sc.made * w, 0, (size_t) (h - sc.made) * w * 2);
+		if (p->alpha != NULL)
+			memset(p->alpha + sc.made * w, 0, (size_t) (h - sc.made) * w);
+	}
+#endif
 	if (ok && !sc.any_alpha) {
 		free(p->alpha);
 		p->alpha = NULL;
@@ -4438,10 +4492,12 @@ static int gif_own(const unsigned char *d, long n, PIC *p, SCALER *sc, long max_
 #ifndef PIC_NO_PNG
 /* ---------------------------------------------------------------- PNG on the DSP */
 int pic_dsp_png = 1;
+long pic_dsp_png_min = 65536L;
 
 #ifdef DPNG_ON
 static int dp_state;			/* 0: not checked yet, 1: checked, -1: the 68030 does it */
 static int dp_off;			/* the check's 68030 decode */
+static int dp_in_check;			/* dp_check's small pictures: the DSP all the same */
 
 
 static int dp_check(void);
@@ -4497,6 +4553,11 @@ static int dp_begin(DPNG *dp)
 	long w = s->pic->w, h = s->pic->h, sw = s->sw, x, nt;
 	unsigned long *t;
 	int got;
+	/* a picture under pic_dsp_png_min pixels the 68030's: the DSP's start and the
+	   check cost more than it saves there (EMail's viewer on a stock
+	   Falcon, 13 Dec 2026: 64 x 48 +31 %, 160 x 120 +13 %, 320 x 240 -11 %) */
+	if ((long) s->sw * s->sh < pic_dsp_png_min && !dp_in_check)
+		return 0;
 	if (dp_state == 0 && !dp_off && pic_dsp != NULL && pic_dsp->put24 != NULL && pic_dsp_png)
 		dp_state = dp_check();
 	if (pic_dsp == NULL || pic_dsp->put24 == NULL || !pic_dsp_png || dp_off || dp_state < 0 || s->row != NULL ||
@@ -4717,6 +4778,7 @@ static int dp_check(void)
 	o += 12;
 	len = o - f;
 	dp_state = 1;		/* (for the DSP's decode) */
+	dp_in_check = 1;
 	for (k = 0; k < 3 && same; k++) {
 		int why;
 		PIC *a, *b;
@@ -4731,6 +4793,7 @@ static int dp_check(void)
 		pic_free(a);
 		pic_free(b);
 	}
+	dp_in_check = 0;
 	free(f);
 	return same ? 1 : -1;
 }
@@ -4741,3 +4804,14 @@ const char *pic_png_state(void)
 }
 #endif
 #endif /* PIC_NO_PNG */
+
+#if defined(PIC_LIBJPEG) || defined(PIC_TJPGD_DSP)
+/* (last in the file: the apps link with --gc-sections) the DSP's check's
+   turn: the program's poll, its stop held for after the check */
+static int dsp_check_poll(void)
+{
+	if (dsp_check_was != NULL && !dsp_check_was())
+		dsp_check_stop = 1;
+	return 1;
+}
+#endif
