@@ -464,6 +464,28 @@ int main(int argc, char **argv)
 		bk_free(&b);
 	}
 
+	/* 6b. a slow disk, a read costing more than a slice (24 ms, and 0.5 ms a KB more; a Falcon's slice 20 ms):
+	   to the Gateway the whole file's reads grow to fit a turn, not collapse to the floor. 0.9 sized the part by
+	   the whole step and read BUDGET.XLS's 100,000 bytes 1 KB at a time, some 98 reads */
+	if (port) {
+		unsigned short slice = eb_slice_ms;
+		files();
+		fake_read_ms = 24;
+		fake_read_us_kb = 500;
+		eb_slice_ms = 20;
+		fs_keep_open = 1;		/* (as the program, where a read's size follows its time) */
+		CHECK(backup(&b, "SlowDisk", 1, 32768, 0) == 0 && b.files_sent == 5);
+		printf("  a slow disk: %ld reads, the last %ld bytes, %lu ms reading\n", b.opens,
+		       b.io_step > 0 ? b.io_step : 0L, b.rd_ms);
+		CHECK(b.io_step >= 16384);
+		CHECK(b.opens <= 16);		/* five files, BUDGET.XLS in parts of 4, 8, 16 and 32 KB */
+		CHECK(same_bytes("SlowDisk", b.version, "C:\\DOCS\\BUDGET.XLS"));
+		bk_free(&b);
+		fake_read_ms = fake_read_us_kb = 0;
+		eb_slice_ms = slice;
+		fs_keep_open = 0;
+	}
+
 	/* 7. "Clear the archive bit" off: the bits stay; a piece's CRC 5000 bytes a step (the UI's read_step) */
 	files();
 	read_step = 5000;

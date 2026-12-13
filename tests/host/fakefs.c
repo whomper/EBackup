@@ -5,8 +5,10 @@
  * the attributes, the archive bit above all, are the test's to say, as a
  * real FAT disk would have them. A folder is an entry with FA_DIR.
  */
+#define _POSIX_C_SOURCE 199309L
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "fakefs.h"
 
 FAKEFILE fake_fs[FAKE_MAX];
@@ -82,6 +84,7 @@ unsigned char fake_byte(const FAKEFILE *f, long at)
    it too when fake_change_every) */
 const char *fake_change_path;
 int fake_change_at, fake_change_every, fake_reads;
+int fake_read_ms, fake_read_us_kb;
 
 /* the host's files are opened afresh each time: keeping one open is the Atari's (atari/fs_tos.c) */
 int fs_keep_open;
@@ -105,6 +108,13 @@ long fs_read(const char *path, long off, void *buf, long n)
 		n = f->size - off;
 	for (i = 0; i < n; i++)
 		((unsigned char *)buf)[i] = fake_at(f, off + i);
+	if (fake_read_ms) {
+		long us = fake_read_ms * 1000L + (n >> 10) * fake_read_us_kb;
+		struct timespec ts;
+		ts.tv_sec = us / 1000000;
+		ts.tv_nsec = (us % 1000000) * 1000;
+		nanosleep(&ts, 0);
+	}
 	return n;
 }
 
