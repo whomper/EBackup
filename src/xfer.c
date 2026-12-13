@@ -397,7 +397,7 @@ static int send_stream(BACKUP *b, SBUF *ans)
 		/* a step for the disk: a read as big as fits a turn. A read's cost is mostly its own, whatever its size
 		   (a Falcon's hard disk: 2 KB 24 ms, 16 KB 31 ms; 337,568 reads of 2 KB took a third of a 6-hour backup
 		   when the part followed the whole step, 13 Dec 2026): doubled while a read takes under one and a half
-		   slices, halved over two and a quarter, from 4 KB up to the piece buffer */
+		   slices, halved over two and a quarter, from 4 KB up to the piece buffer (16 KB on a 68000) */
 		step = b->io_step > 0 ? b->io_step : 4096;
 		if (!fs_keep_open || step > b->piece)
 			step = b->piece;	/* (a file not kept open is sought again at each read: as few as can be) */
@@ -415,7 +415,7 @@ static int send_stream(BACKUP *b, SBUF *ans)
 			return 1;
 		}
 		if (fs_keep_open && want == step) {
-			if (t < (unsigned long)eb_slice_ms * 3 / 2 && step * 2 <= b->piece)
+			if (t < (unsigned long)eb_slice_ms * 3 / 2 && step * 2 <= b->piece && (eb_slice_ms < 40 || step < 16384))
 				b->io_step = step * 2;
 			else if (t > (unsigned long)eb_slice_ms * 9 / 4 && step > 1024)
 				b->io_step = step / 2;
