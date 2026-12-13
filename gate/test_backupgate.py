@@ -335,7 +335,36 @@ class Gate(unittest.TestCase):
             backupgate.BOOT_ID = was
         self.assertIn(b"GOOD.TXT", out)
         self.assertNotIn(b"BAD.TXT", out)
+        # and the commit, under the other boot id too, says it is missing (the CRC kept in SAFE, taken from the
+        # bytes as they arrived, not from the copy on the disk)
+        lst = "10\t%d\t%d\t0\tC:\\GOOD.TXT\n10\t%d\t%d\t0\tC:\\BAD.TXT\n" % (0x5588, 0x9000, 0x5588, 0x9000)
+        self.assertEqual(self.req("POST", "/v1/list?" + q(a=a, s=s, first=1), lst.encode())[0], 200)
+        backupgate.BOOT_ID = "another-start"
+        try:
+            st, out, _ = self.req("POST", "/v1/commit?" + q(a=a, s=s, keep=5), b"")
+        finally:
+            backupgate.BOOT_ID = was
+        self.assertEqual((st, out), (409, b"missing 1\nC:\\BAD.TXT\n"))
         self.req("POST", "/v1/abort?" + q(a=a, s=s), b"")
+
+    def test_a_lost_safe_line_brings_the_file_again_through_the_commit(self):
+        """SAFE's last line lost (a power cut before the commit's sync): the file is in no version and not safe, so
+        commit says it is missing, and the Atari sends it whatever its archive bit (EBackup's itest 8)"""
+        a, s = "Falcon", "LostLine"
+        self.req("POST", "/v1/begin?" + q(a=a, s=s), b"")
+        self.assertEqual(self.put_file(a, s, "C:\\ONE.TXT", b"one", 1, 1), (200, b"safe\n"))
+        self.assertEqual(self.put_file(a, s, "C:\\TWO.TXT", b"two", 1, 1), (200, b"safe\n"))
+        path = os.path.join(self.store, a, s, backupgate.PARTIAL, "SAFE")
+        with open(path, "rb") as f:
+            lines = f.read().split(b"\n")
+        with open(path, "wb") as f:
+            f.write(b"\n".join(l for l in lines if b"TWO.TXT" not in l))
+        lst = "3\t1\t1\t0\tC:\\ONE.TXT\n3\t1\t1\t0\tC:\\TWO.TXT\n"
+        self.assertEqual(self.req("POST", "/v1/list?" + q(a=a, s=s, first=1), lst.encode())[0], 200)
+        st, out, _ = self.req("POST", "/v1/commit?" + q(a=a, s=s, keep=5), b"")
+        self.assertEqual((st, out), (409, b"missing 1\nC:\\TWO.TXT\n"))
+        self.assertEqual(self.put_file(a, s, "C:\\TWO.TXT", b"two", 1, 1), (200, b"safe\n"))
+        self.assertEqual(self.req("POST", "/v1/commit?" + q(a=a, s=s, keep=5), b"")[0], 200)
 
     def test_a_file_marked_safe_but_short_is_sent_again(self):
         """written, synced, then cut short (a power cut's lost blocks): begin leaves it out and commit says it
