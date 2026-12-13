@@ -369,6 +369,31 @@ class Gate(unittest.TestCase):
             self.assertTrue(f.read().startswith(b"#boot "), "after an abort")
         self.req("POST", "/v1/abort?" + q(a=a, s=s), b"")
 
+    def test_without_a_boot_id_each_file_is_synced_before_safe(self):
+        """no boot id (not Linux): "safe" waits for the file's bytes to be synced, as 1.4, and SAFE has no boot line"""
+        a, s = "Falcon", "NoBoot"
+        calls = []
+        was_boot = backupgate.BOOT_ID
+        was_sync = getattr(backupgate.os, "fdatasync", None)
+        backupgate.BOOT_ID = ""
+        backupgate.os.fdatasync = lambda fd: calls.append(fd)
+        try:
+            self.req("POST", "/v1/begin?" + q(a=a, s=s), b"")
+            data = bytes(backupgate.PIECE_MAX + 10)     # a whole file, as EBackup 0.9 sends it
+            args = dict(a=a, s=s, p="C:\\W.BIN", off=0, size=len(data), date=1, time=1, attr=0)
+            self.assertEqual(self.req("POST", "/v1/put?" + q(**args), data)[:2], (200, b"safe\n"))
+            self.assertEqual(self.put_file(a, s, "C:\\P.TXT", b"a piece"), (200, b"safe\n"))
+            self.assertEqual(len(calls), 2)
+            with open(os.path.join(self.store, a, s, backupgate.PARTIAL, "SAFE"), "rb") as f:
+                self.assertNotIn(b"#boot", f.read())
+        finally:
+            backupgate.BOOT_ID = was_boot
+            if was_sync is None:
+                del backupgate.os.fdatasync
+            else:
+                backupgate.os.fdatasync = was_sync
+        self.req("POST", "/v1/abort?" + q(a=a, s=s), b"")
+
     def test_a_lost_safe_line_brings_the_file_again_through_the_commit(self):
         """SAFE's last line lost (a power cut before the commit's sync): the file is in no version and not safe, so
         commit says it is missing, and the Atari sends it whatever its archive bit (EBackup's itest 8)"""
