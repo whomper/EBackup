@@ -128,6 +128,9 @@ get_sr:
 	STUB	getvstr
 	STUB	UDP_open
 	STUB	UDP_send
+	STUB	KRfree
+	STUB	CNget_NDB
+	STUB	CNgetinfo
 
 | ---- the serial line fed in the background: tx_tick on the system timer (etv_timer) ----
 	.dc.l	0x58425241		| XBRA
@@ -139,6 +142,7 @@ old_etv:
 my_etv:
 	movem.l	%d0-%d2/%a0-%a2,-(%sp)
 	jsr	tx_tick
+	jsr	rx_tick
 	movem.l	(%sp)+,%d0-%d2/%a0-%a2
 	move.l	old_etv,-(%sp)		| on to the one before, the tick's word still on the stack
 	rts
