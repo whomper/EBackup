@@ -203,7 +203,8 @@ static int ask(BACKUP *b, const char *url, const char *post, long post_len, SBUF
 	int ok, timed = !strncmp(url, "http:", 5);
 	memset(&q, 0, sizeof(q));
 	q.url = url;
-	q.flags = HTTP_ANY;
+	/* a backup's: its first connection opened with the uploads' output buffer, not opened again for them */
+	q.flags = b->compare ? HTTP_ANY : HTTP_ANY | HTTP_UPLOAD;
 	q.post = post;
 	q.post_len = post_len;
 	q.ctype = post_len ? "application/octet-stream" : "text/plain";
