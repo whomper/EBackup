@@ -386,32 +386,23 @@ static void stream_drop(BACKUP *b)
    the first part begins the request (the file's size its body's), the last ends it. The answer is read once the next
    file's request has begun (two in flight), as the pieces' were. No CRC here: the Gateway takes it as the file comes.
    A file that changed is noticed before its last part goes: its request dropped, so nothing of it is kept */
-/* a part's sending timed without the turns the machine had inside it (pf_idle, while the stack's output buffer was
-   full or an answer was awaited): what the step itself cost the processor */
-static unsigned long idle_ms;
-static void (*idle_was)(void);
-
-static void idle_timed(void)
-{
-	unsigned long t = pf_ms();
-	if (idle_was)
-		idle_was();
-	idle_ms += pf_ms() - t;
-}
-
 static int send_stream(BACKUP *b, SBUF *ans)
 {
 	SFILE *f = &b->scan.f[b->fi];
 	char q[QUERY];
 	long want = f->size - b->off, step, r;
-	unsigned long t, t0 = pf_ms();
+	unsigned long t;
 	int last;
-	step = b->io_step > 0 ? b->io_step : 2048;	/* (from small: a step doubles it while the stack takes it quickly) */
-	if (!fs_keep_open || step > b->piece)
-		step = b->piece;	/* (a file not kept open is sought again at each read: as few as can be) */
-	if (want > step)
-		want = step;
-	if (want > 0) {
+	if (!b->part && want > 0) {
+		/* a step for the disk: a read as big as fits a turn. A read's cost is mostly its own, whatever its size
+		   (a Falcon's hard disk: 2 KB 24 ms, 16 KB 31 ms; 337,568 reads of 2 KB took a third of a 6-hour backup
+		   when the part followed the whole step, 13 Dec 2026): doubled while a read takes under one and a half
+		   slices, halved over two and a quarter, from 4 KB up to the piece buffer */
+		step = b->io_step > 0 ? b->io_step : 4096;
+		if (!fs_keep_open || step > b->piece)
+			step = b->piece;	/* (a file not kept open is sought again at each read: as few as can be) */
+		if (want > step)
+			want = step;
 		t = pf_ms();
 		r = fs_read(f->path, b->off, b->buf, want);
 		t = pf_ms() - t;
@@ -423,7 +414,19 @@ static int send_stream(BACKUP *b, SBUF *ans)
 			again(b);
 			return 1;
 		}
+		if (fs_keep_open && want == step) {
+			if (t < (unsigned long)eb_slice_ms * 3 / 2 && step * 2 <= b->piece)
+				b->io_step = step * 2;
+			else if (t > (unsigned long)eb_slice_ms * 9 / 4 && step > 1024)
+				b->io_step = step / 2;
+		}
+		b->part = want;
+		if (b->off + want < f->size || b->off > 0)
+			return 1;	/* handed over at the next step */
+		/* (a small file read whole: its request in the same step, as its read was short) */
 	}
+	want = b->part;
+	b->part = 0;
 	last = b->off + want >= f->size;
 	if (last) {
 		FSENT now;
@@ -456,18 +459,12 @@ static int send_stream(BACKUP *b, SBUF *ans)
 		hq.ctype = "application/octet-stream";
 		hq.timeout_ms = 30000;
 		t = pf_ms();
-		idle_ms = 0;
-		idle_was = pf_idle;
-		pf_idle = idle_timed;
 		r = http_send(&hq, err, sizeof(err));
-		/* the last file's answer, now this one's request has begun (its wait the machine's turns too) */
-		if (r && b->pend && (r = piece_answer(b, ans)) <= 0) {
-			pf_idle = idle_was;
-			return r < 0 ? -1 : refused(b, ans);
-		}
-		pf_idle = idle_was;
 		if (!r)
 			return fail(b, conn_stop ? XE_STOPPED : XE_GATE, err);
+		/* the last file's answer, now this one's request has begun */
+		if (b->pend && (r = piece_answer(b, ans)) <= 0)
+			return r < 0 ? -1 : refused(b, ans);
 		b->p_last = 1;
 		b->p_fi = fi;
 		b->p_n = 0;
@@ -480,26 +477,11 @@ static int send_stream(BACKUP *b, SBUF *ans)
 		snprintf(q, sizeof(q), "%s/v1/put", b->base);
 		memset(&hq, 0, sizeof(hq));
 		hq.url = q;
-		idle_ms = 0;
-		idle_was = pf_idle;
-		pf_idle = idle_timed;
 		r = http_send_more(&hq, (const char *)b->buf, want, err, sizeof(err));
-		pf_idle = idle_was;
 		if (!r) {
 			b->pend = 0;		/* (its connection dropped with it) */
 			return fail(b, conn_stop ? XE_STOPPED : XE_GATE, err);
 		}
-	}
-	/* the next part's size by what this step cost the processor, its turns inside it left out: as much as a slice
-	   holds. A stack that copies each byte as it is handed (FAKESTNG, a card fed by the CPU) costs more a byte than
-	   the disk: 16 KB took an emulated Falcon's stand-in 315 ms in one call (12 Dec 2026) */
-	if (fs_keep_open && want == step) {
-		unsigned long busy = pf_ms() - t0;
-		busy = busy > idle_ms ? busy - idle_ms : 0;
-		if (busy < (unsigned long)eb_slice_ms / 2 && step < IO_MOST && step * 2 <= b->piece)
-			b->io_step = step * 2;
-		else if (busy > eb_slice_ms && step > 1024)
-			b->io_step = step / 2;
 	}
 	b->off += want;
 	b->bytes_sent += want;
