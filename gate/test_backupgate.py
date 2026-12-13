@@ -315,6 +315,28 @@ class Gate(unittest.TestCase):
         self.assertNotIn(b"LOST.TXT", out)
         self.req("POST", "/v1/abort?" + q(a=a, s=s), b"")
 
+    def test_a_file_marked_safe_before_a_power_cut_is_read_back(self):
+        """1.5: "safe" without a sync; after a new start of the computer (another boot id) begin reads back what
+        was marked safe before it, and a file whose bytes were lost (its size kept) is sent again"""
+        a, s = "Falcon", "Power"
+        self.req("POST", "/v1/begin?" + q(a=a, s=s), b"")
+        self.assertEqual(self.put_file(a, s, "C:\\GOOD.TXT", b"good bytes"), (200, b"safe\n"))
+        self.assertEqual(self.put_file(a, s, "C:\\BAD.TXT", b"lost bytes"), (200, b"safe\n"))
+        bad = os.path.join(self.store, a, s, backupgate.PARTIAL, "files", "C", "BAD.TXT")
+        with open(bad, "wb") as f:
+            f.write(bytes(10))          # the size kept, the bytes not (a power cut on a disk without ordered data)
+        st, out, _ = self.req("POST", "/v1/begin?" + q(a=a, s=s), b"")
+        self.assertIn(b"BAD.TXT", out)  # the same start: trusted, as the computer kept what it was given
+        was = backupgate.BOOT_ID
+        backupgate.BOOT_ID = "another-start"
+        try:
+            st, out, _ = self.req("POST", "/v1/begin?" + q(a=a, s=s), b"")
+        finally:
+            backupgate.BOOT_ID = was
+        self.assertIn(b"GOOD.TXT", out)
+        self.assertNotIn(b"BAD.TXT", out)
+        self.req("POST", "/v1/abort?" + q(a=a, s=s), b"")
+
     def test_a_file_marked_safe_but_short_is_sent_again(self):
         """written, synced, then cut short (a power cut's lost blocks): begin leaves it out and commit says it
         is missing, so the Atari sends it again"""
