@@ -467,7 +467,7 @@ int main(int argc, char **argv)
 	/* 6b. a slow disk, a read costing more than a slice (24 ms, and 0.5 ms a KB more; a Falcon's slice 20 ms):
 	   to the Gateway the whole file's reads grow to fit a turn, not collapse to the floor. 0.9 sized the part by
 	   the whole step and read BUDGET.XLS's 100,000 bytes 1 KB at a time, some 98 reads */
-	if (port) {
+	if (port && !getenv("ITEST_OLD_GATE")) {	/* (whole files: backupgate 1.3 or later) */
 		unsigned short slice = eb_slice_ms;
 		files();
 		fake_read_ms = 24;
