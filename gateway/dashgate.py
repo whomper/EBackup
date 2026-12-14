@@ -58,7 +58,7 @@ import dashadmin  # noqa: E402
 
 aeragate.DASH_SOCKET = ""           # (its own visitors aren't the Ataris')
 
-VERSION = "1.2"
+VERSION = "1.3"
 HERE = os.path.dirname(os.path.realpath(__file__))
 
 # key, its user (and unit), its script, the apps, what it speaks, its ports
@@ -89,6 +89,7 @@ class Config:
     docker = False                      # in the Docker image (under its systemd, as on a Pi)
     container_file = "/run/systemd/container"
     units = "/etc/systemd/system"
+    smb_conf = "/etc/samba/smb.conf"
     models = "/opt/translategate/models"
     opt = HERE
     proc = "/proc"
@@ -357,6 +358,30 @@ def languages():
     return out
 
 
+def auto_update():
+    """the Gateway's automatic update: every N hours, or None (off)"""
+    try:
+        with open(os.path.join(Config.units, "aera-gateway-autoupdate.timer")) as f:
+            m = re.search(r"^OnUnitActiveSec=(\d+)h$", f.read(), re.M)
+    except OSError:
+        return None
+    return int(m.group(1)) if m else None
+
+
+def timemachine():
+    """Time Machine's share: (folder, GB or None), or None (off)"""
+    try:
+        with open(Config.smb_conf) as f:
+            conf = f.read()
+    except OSError:
+        return None
+    m = re.search(r"^\[TimeMachine\]\n   comment = AERA Time Machine\n   path = ([^\n]+)$", conf, re.M)
+    if not m:
+        return None
+    g = re.search(r"^   fruit:time machine max size = (\d+)G$", conf[m.end():], re.M)
+    return m.group(1), int(g.group(1)) if g else None
+
+
 def settings(found):
     allow, local, mail, browser, backend = [], False, [], None, None
     for key, s in found.items():
@@ -373,7 +398,9 @@ def settings(found):
         if key == "claude" and o.get("--backend"):
             backend = o["--backend"][-1]
     return {"allow": allow, "allow_local": local, "mail": mail, "browser": browser,
-            "languages": languages() if "translate" in found else [], "claude": backend}
+            "languages": languages() if "translate" in found else [], "claude": backend,
+            "auto_update": None if Config.docker else auto_update(),
+            "timemachine": timemachine() if "ftp" in found else None}
 
 
 def ports(key, args):
@@ -687,6 +714,13 @@ def part_settings(d):
             add("Translate", ", ".join(s["languages"]) or "no languages yet")
         if s["claude"]:
             add("ClaudeST", {"claudeai": "claude.ai", "api": "the Anthropic API"}.get(s["claude"], s["claude"]))
+        if have.get("ftp"):
+            tm = s.get("timemachine")
+            add("Time Machine", ("%s, up to %d GB" % tm if tm[1] else "%s, no limit" % tm[0]) if tm else "off",
+                bool(tm))
+        if not d["gateway"].get("where") == "container":
+            n = s.get("auto_update")
+            add("Automatic update", ("every %d hours" % n if n != 1 else "every hour") if n else "off")
         add("The log", "who connected where, never contents")
     return '<dl id="settings">%s</dl>' % "".join(out)
 
@@ -729,7 +763,7 @@ CONFIGURE = """<!doctype html>
 <title>Configure AERA-Gateway</title>
 <link rel="stylesheet" href="/dash.css">
 </head>
-<body>
+<body class="admin">
 <div class="wrap">
 <section class="card"><h2>Configure</h2>
 <p>The pages where each service's settings and log are seen and changed aren't turned on yet. To turn them
@@ -912,9 +946,14 @@ dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}
 .foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px}
 .empty{color:var(--muted);padding:6px 0}
 .inline{display:inline}form label{display:inline-block;margin:6px 0}
-input[type=text],input[type=password]{font:inherit;padding:6px 8px;border-radius:8px;border:1px solid var(--muted);
+input[type=text],input[type=password],input[type=number]{font:inherit;padding:6px 8px;border-radius:8px;border:1px solid var(--muted);
 background:var(--soft);color:inherit;max-width:100%}
 pre.log{max-height:60vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+.admin .card{padding:16px 18px}.admin .card>h2{margin-bottom:12px}
+.admin .card p{margin:0 0 12px}.admin .card pre{margin:0 0 12px;overflow-x:auto}
+.admin .card form{margin-top:12px}.admin .card .inline{display:inline-block;margin:12px 8px 0 0}
+.admin .card form label:has(input[type=checkbox]){display:flex;align-items:center;gap:8px}
+.admin .table-card{padding:0}.admin .table-card>h2{padding:16px 18px 4px;margin:0}
 """
 
 JS = r"""
@@ -1211,7 +1250,7 @@ ADMIN_PAGE = """<!doctype html>
 <title>%(title)s</title>
 <link rel="stylesheet" href="/dash.css">
 </head>
-<body>
+<body class="admin">
 <div class="wrap">
 <header class="top">
   <div class="brand"><div><h1>%(title)s</h1><div class="sub">%(sub)s</div></div></div>
@@ -1238,6 +1277,27 @@ def login_body(msg=""):
             '<label>Password <input type="password" name="password" autocomplete="current-password" '
             'autofocus required></label> <button class="btn" type="submit">Sign in</button></form></section>'
             % ('<p class="lost">%s</p>' % esc(msg) if msg else ""))
+
+
+def auto_card(csrf, said=None):
+    """the automatic update, on the admin pages' first page: its hours, or off"""
+    if Config.docker:
+        return ""
+    n = auto_update()
+    now = ("on, every %d hours" % n if n != 1 else "on, every hour") if n else "off"
+    result = ""
+    if said:
+        result = '<pre class="mono small">%s</pre>' % esc(said[1]) if said[1] else ""
+        result = '<p>%s</p>%s' % ("Done." if said[0] else "It didn't work.", result)
+    off = ('<form method="post" action="/auto" class="inline"><input type="hidden" name="csrf" value="%s">'
+           '<input type="hidden" name="every" value="0"><button class="btn" type="submit">Turn off</button></form>'
+           % esc(csrf)) if n else ""
+    return ('<section class="card"><h2>Automatic update</h2><p>Now: %s.</p><p class="small muted">The Gateway '
+            'looks for a new release this often, and installs it with every setting kept; when there is '
+            'nothing new it changes nothing.</p>%s<form method="post" action="/auto"><input type="hidden" '
+            'name="csrf" value="%s"><label>Every <input type="number" name="every" min="1" max="%d" value="%d" '
+            'size="4"> hours</label> <button class="btn" type="submit">Save</button></form> %s</section>'
+            % (esc(now), result, esc(csrf), dashadmin.AUTO_MAX, n or 24, off))
 
 
 def admin_index(d):
@@ -1380,8 +1440,11 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
         found, started = from_systemd(), None
         d = status(self.stats, self.headers.get("Host", ""), found, started)
         if path == "/":
+            said, sess["said"] = sess.get("said"), None
+            said = said if said and said[0] == "auto" else None
             return self.send(200, admin_page("AERA-Gateway admin", "Each service's statistics, settings and log",
-                                             admin_index(d), sess["csrf"]))
+                                             admin_index(d) + auto_card(sess["csrf"], said and said[1:]),
+                                             sess["csrf"]))
         m = re.fullmatch(r"/s/([a-z]+)", path)
         if not m or m.group(1) not in BY_KEY or m.group(1) not in found:
             return self.send(404, "dashgate: no such page\n", "text/plain; charset=utf-8")
@@ -1438,6 +1501,16 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
         if path == "/logout":
             self.admin.sign_out(token)
             return self.go("/", "aera_admin=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0")
+        if path == "/auto" and not Config.docker:
+            try:
+                req = {"do": "auto", "every": int(f.get("every", ""))}
+                ok, text = self.admin.ask(req, wait=30.0)
+            except (ValueError, dashadmin.Bad) as e:
+                ok, text = False, ("the hours are 1 to %d" % dashadmin.AUTO_MAX if isinstance(e, ValueError)
+                                   else str(e))
+            say("%s set the automatic update: %s" % (self.ip(), "done" if ok else "it didn't work"))
+            sess["said"] = ("auto", ok, text)
+            return self.go("/")
         m = re.fullmatch(r"/s/([a-z]+)", path)
         if not m or m.group(1) not in BY_KEY:
             return self.send(404, "dashgate: no such page\n", "text/plain; charset=utf-8")
