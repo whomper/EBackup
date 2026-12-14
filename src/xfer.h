@@ -41,6 +41,7 @@
 #define XS_COMMIT   5
 #define XS_DONE     6
 #define XS_FAILED   7
+#define XS_PARTIAL  8	/* Compare: what a backup cut short has safe, Same where identical */
 
 /* why it failed: the UI says it in its words */
 #define XE_NONE     0
@@ -75,6 +76,10 @@ typedef struct {
 	long io_step;			/* a read's size, to the disk's pace: doubled up to IO_MOST while a read is
 					   quick, halved down to read_step when one is slow (0: read_step) */
 	unsigned long rd_ms, crc_ms;	/* the time in all spent reading and CRC-checking, for the log */
+	unsigned long bit_ms, rd_at;	/* the time clearing archive bits; rd_ms when the file began */
+	long bits;			/* the archive bits cleared (or tried) */
+	short cmp_asked;		/* Compare: the backup cut short asked about */
+	long cmp_i;			/* and the files marked against it so far */
 	long opens;			/* the reads (each a file's opening) */
 	long read_step;			/* the most a step reads of it (0: the whole piece; the UI's, by the CPU) */
 	char *list;			/* the list's part made (send_list), its length */
@@ -89,6 +94,7 @@ typedef struct {
 	/* what it did */
 	long files_sent, files_left_out, bits_kept;
 	unsigned long bytes_sent;	/* (unsigned: a set of whole drives passes 2 GB) */
+	unsigned long bytes_safe;	/* the files a backup cut short had safe already: done, for the progress */
 	char version[24];		/* the version made */
 	/* why it failed */
 	int error;			/* XE_* */
@@ -109,6 +115,7 @@ typedef struct {
 	short stream;			/* on: the Gateway is 1.3 or later */
 	short hello;			/* its version asked */
 	long p_size;			/* the file in flight's size, for the log */
+	unsigned long p_rd;		/* and its reading's time */
 	long part;			/* a whole file's part read and not yet handed over (the step after its read) */
 	long part_at;			/* how much of it is handed over */
 	char why[160];			/* its words, or http.c's */

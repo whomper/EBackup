@@ -80,8 +80,11 @@ long fs_write_dated(const char *path, long off, const void *buf, long n, unsigne
 int fs_stat(const char *path, FSENT *e);
 /* the file's archive bit cleared, if it is still as the walk saw it (its
    size, date and time): 1 cleared, 0 it changed meanwhile (left set, so the
-   next backup takes it again), < 0 an error */
-int fs_clear_archive(const char *path, long size, unsigned short date, unsigned short time);
+   next backup takes it again), < 0 an error. attr >= 0: its attributes as
+   just seen (its last part's look, or the walk's), set at once with no look
+   first (a look and a write cost a big partition's directory twice: 50 to
+   550 ms a file, 14 Dec 2026); < 0: looked at first */
+int fs_clear_archive(const char *path, long size, unsigned short date, unsigned short time, int attr);
 
 /* the marks */
 #define SM_SAME    0

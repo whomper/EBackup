@@ -114,8 +114,10 @@ the approved design: https://claude.ai/artifact/Da2r1FbNvMtmKdzpNeAvpj, every re
   looks of the design's mock-ups are approved as they are.
 - **What it does** (decided 8 Dec 2026):
   - backup sets: folders, things to leave out (`*.BAK *.TMP`), and when: by hand, daily at, every N hours, at start;
-  - a file is copied when its archive bit is set, or its date or size differs from the last backup; the bit is
-    cleared only once the Gateway has the file safe;
+  - a file is copied when it is new, or its date or size differs from the last backup; an identical file (its
+    size, date and time the Gateway's, in a version or a backup cut short) is Same and never marked anything else,
+    in Compare as in a backup (decided 14 Dec 2026); without "Also compare date and size" the archive bit alone
+    tells; the bit is cleared only once the Gateway has the file safe;
   - up to N versions on the Gateway (Settings, 5 by default), unchanged files shared between versions (hard-link
     snapshots); a file deleted on the Atari stays on the Gateway until its versions expire;
   - Compare marks each file and folder New, Changed, Deleted or Same; Restore takes a file, a folder, a set or

@@ -403,6 +403,13 @@ int main(int argc, char **argv)
 	CHECK(same_bytes("Documents", b.version, "C:\\DOCS\\BUDGET.XLS"));	/* kept from before */
 	bk_free(&b);
 
+	/* 3b. written and put back as it was (the bit set, its size, date and time the Gateway's): identical, Same,
+	   not sent (decided 14 Dec 2026) */
+	fake_find("C:\\DOCS\\BUDGET.XLS")->attr |= FA_ARCH;
+	CHECK(backup(&b, "Documents", 1, 8192, 0) == 0 && b.files_sent == 0 && b.scan.count[SM_CHANGED] == 0);
+	bk_free(&b);
+	fake_find("C:\\DOCS\\BUDGET.XLS")->attr &= ~FA_ARCH;
+
 	/* 4. the date alone, without the bit: with "Also compare date and size" it is Changed and sent; without, the
 	   walk takes it as Same, but the Gateway keeps a version as the Atari has it: its commit finds the date not the
 	   last version's, asks for the file, and it is sent all the same (one round more) */
@@ -417,8 +424,9 @@ int main(int argc, char **argv)
 	bk_free(&b);
 	walk.datesize = 1;
 
-	/* 5. a file that changes once while it is read: read again from its start and sent */
+	/* 5. a file that changes once while it is read: read again from its start and sent (written: its bit and date) */
 	fake_find("C:\\DOCS\\BUDGET.XLS")->attr |= FA_ARCH;
+	fake_find("C:\\DOCS\\BUDGET.XLS")->date++;
 	fake_change_path = "C:\\DOCS\\BUDGET.XLS";
 	fake_change_at = 3;
 	fake_change_every = 0;
@@ -430,6 +438,7 @@ int main(int argc, char **argv)
 	bk_free(&b);
 	/* changing all the time: left out, its bit kept, the backup made without it */
 	fake_find("C:\\DOCS\\BUDGET.XLS")->attr |= FA_ARCH;
+	fake_find("C:\\DOCS\\BUDGET.XLS")->date++;
 	fake_change_at = 2;
 	fake_change_every = 1;
 	fake_reads = 0;
@@ -455,7 +464,20 @@ int main(int argc, char **argv)
 		long sent = b.files_sent;
 		bk_free(&b);
 		CHECK(sent >= 1);
+		/* Compare meanwhile: what the backup cut short has safe is Same, the rest New (an identical file is
+		   never marked anything else, decided 14 Dec 2026; backupgate 1.6's partial, or the drive's) */
+		CHECK(bk_begin(&b, gate, port, "Falcon", "Resume", &walk, 3, 1, 4096) == 0);
+		b.compare = 1;
+		while (bk_step(&b) > 0)
+			;
+		CHECK(b.state == XS_DONE && b.files_sent == 0);
+		if (!port || !getenv("ITEST_OLD_GATE"))
+			CHECK(b.scan.count[SM_SAME] >= sent && b.scan.count[SM_SAME] + b.scan.count[SM_NEW] == 5);
+		else				/* (a Gateway before 1.6: the last version's marks, as before) */
+			CHECK(b.scan.count[SM_NEW] == 5);
+		bk_free(&b);
 		CHECK(backup(&b, "Resume", 1, 4096, 0) == 0);
+		CHECK(b.bytes_safe > 0);		/* (the progress counts them done) */
 		/* (one more may be safe than counted: to the Gateway a piece goes before the last one's answer is read,
 		   and a file whose last piece went before the stop is safe there, its answer never read) */
 		CHECK(b.files_sent == 5 - sent || (b.pipe && b.files_sent == 4 - sent));

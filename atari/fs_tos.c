@@ -131,7 +131,7 @@ int fs_stat(const char *path, FSENT *e)
 	return 0;
 }
 
-int fs_clear_archive(const char *path, long size, unsigned short date, unsigned short time)
+int fs_clear_archive(const char *path, long size, unsigned short date, unsigned short time, int attr)
 {
 	void *old = Fgetdta();
 	long r, a;
@@ -140,6 +140,12 @@ int fs_clear_archive(const char *path, long size, unsigned short date, unsigned 
 		kept_close(&kr);
 	if (kw.h >= 0 && !strcmp(kw.path, path))
 		kept_close(&kw);
+	if (attr >= 0) {
+		if (!(attr & FA_ARCH))
+			return 1;
+		a = Fattrib(path, 1, attr & (FA_RDONLY | FA_HIDDEN | FA_SYSTEM));
+		return a < 0 ? (int)a : 1;
+	}
 	Fsetdta(&dta);
 	r = Fsfirst(path, FA_RDONLY | FA_HIDDEN | FA_SYSTEM);
 	Fsetdta(old);

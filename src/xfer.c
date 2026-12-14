@@ -177,8 +177,8 @@ static int ask_recv(BACKUP *b, SBUF *ans)
 	b->ex_end = end;
 	if (conn_logfile[0]) {
 		if (b->stream)
-			snprintf(t, sizeof(t), "put %ld (a whole file): sent in %lu, answer waited for %lu", b->p_size,
-				 b->p_sent - b->p_t0, end - t1);
+			snprintf(t, sizeof(t), "put %ld (a whole file): sent in %lu (reading %lu), answer waited for %lu",
+				 b->p_size, b->p_sent - b->p_t0, b->p_rd, end - t1);
 		else
 			snprintf(t, sizeof(t), "put %ld (two in flight): sent in %lu, answer waited for %lu", b->p_n,
 				 b->p_sent - b->p_t0, end - t1);
@@ -267,9 +267,21 @@ int bk_begin(BACKUP *b, const char *gate, unsigned short port, const char *atari
 	return 0;
 }
 
+/* a file safe on the Gateway: its archive bit cleared. With "Also compare date and size" with no look first, as
+   its last part's look (or the walk's) has just seen it, and a change after it shows in its date or size anyway */
+static int clear_bit(BACKUP *b, const SFILE *f)
+{
+	unsigned long t = pf_ms();
+	int r = fs_clear_archive(f->path, f->size, f->date, f->time, b->walk.datesize ? f->attr : -1);
+	b->bit_ms += pf_ms() - t;
+	b->bits++;
+	return r;
+}
+
 /* the next file to send, from fi on; the list once there are none */
 static void next_file(BACKUP *b)
 {
+	b->rd_at = b->rd_ms;
 	for (b->fi++; b->fi < b->scan.nf; b->fi++) {
 		SFILE *f = &b->scan.f[b->fi];
 		MENT *s;
@@ -278,7 +290,8 @@ static void next_file(BACKUP *b)
 		s = man_find(&b->safe, f->path);
 		if (s && s->size == f->size && s->date == f->date && s->time == f->time) {
 			/* safe on the Gateway already, from a backup cut short */
-			if (b->clearbit && (f->attr & FA_ARCH) && fs_clear_archive(f->path, f->size, f->date, f->time) == 0)
+			b->bytes_safe += f->size;
+			if (b->clearbit && (f->attr & FA_ARCH) && clear_bit(b, f) == 0)
 				b->bits_kept++;
 			continue;
 		}
@@ -344,7 +357,7 @@ static int piece_answer(BACKUP *b, SBUF *ans)
 		return refused(b, ans);
 	b->files_sent++;
 	/* safe on the Gateway: only now the bit, where the file is as it was read */
-	if (b->clearbit && (f->attr & FA_ARCH) && fs_clear_archive(f->path, f->size, f->date, f->time) == 0)
+	if (b->clearbit && (f->attr & FA_ARCH) && clear_bit(b, f) == 0)
 		b->bits_kept++;
 	return 1;
 }
@@ -493,6 +506,7 @@ static int send_stream(BACKUP *b, SBUF *ans)
 		b->part = b->part_at = 0;	/* (the next step reads) */
 	if (last) {
 		b->p_sent = pf_ms();
+		b->p_rd = b->rd_ms - b->rd_at;
 		next_file(b);
 	}
 	return 1;
@@ -610,7 +624,7 @@ static int send_piece(BACKUP *b, SBUF *ans)
 		return refused(b, ans);
 	b->files_sent++;
 	/* safe on the Gateway: only now the bit, where the file is as it was read */
-	if (b->clearbit && (f->attr & FA_ARCH) && fs_clear_archive(f->path, f->size, f->date, f->time) == 0)
+	if (b->clearbit && (f->attr & FA_ARCH) && clear_bit(b, f) == 0)
 		b->bits_kept++;
 	next_file(b);
 	return 1;
@@ -730,6 +744,61 @@ static int commit(BACKUP *b, SBUF *ans)
 	return 1;
 }
 
+/* Compare's last step: a file that a backup cut short has safe on the Gateway as it is now (its size, date and
+   time) is Same, as the backup would send it no more: an identical file is never marked anything else (decided
+   14 Dec 2026). A Gateway before backupgate 1.6 doesn't know the question: the marks stay the last version's */
+static int compare_partial(BACKUP *b, SBUF *ans)
+{
+	char q[QUERY];
+	unsigned long t0;
+	long i;
+	if (!b->cmp_asked) {
+		int st, ok;
+		b->cmp_asked = 1;
+		b->cmp_i = 0;
+		query(b, q, "partial");
+		st = ask(b, q, 0, 0, ans);
+		if (st < 0)
+			return -1;
+		if (st != 200 || !ans->s) {
+			b->state = XS_DONE;
+			return 1;
+		}
+		{
+			long len = ans->len;
+			char *text = sb_steal(ans);
+			man_turn = xturn;
+			xturn_at = pf_ms() - eb_slice_ms;
+			ok = man_parse(&b->safe, text, len);
+			man_turn = 0;
+		}
+		if (!ok || !b->safe.n)
+			b->state = XS_DONE;
+		return 1;		/* (the marks from the next turn: the answer and its list had this one) */
+	}
+	/* the marks a slice a turn (17,000 files took a stock Falcon over half a second in one) */
+	t0 = pf_ms();
+	for (i = b->cmp_i; i < b->scan.nf; i++) {
+		SFILE *f = &b->scan.f[i];
+		MENT *s;
+		if ((i & 63) == 63 && pf_ms() - t0 >= (unsigned long)eb_slice_ms)
+			break;
+		if (f->mark != SM_NEW && f->mark != SM_CHANGED)
+			continue;
+		s = man_find(&b->safe, f->path);
+		if (s && s->size == f->size && s->date == f->date && s->time == f->time) {
+			b->scan.count[f->mark]--;
+			b->scan.count[SM_SAME]++;
+			b->scan.send_bytes -= f->size;
+			f->mark = SM_SAME;
+		}
+	}
+	b->cmp_i = i;
+	if (i >= b->scan.nf)
+		b->state = XS_DONE;
+	return 1;
+}
+
 int bk_step(BACKUP *b)
 {
 	SBUF ans;
@@ -803,7 +872,8 @@ int bk_step(BACKUP *b)
 			break;
 		}
 		if (r == 0 && b->compare) {
-			b->state = XS_DONE;	/* the marks are what Compare wanted */
+			b->state = XS_PARTIAL;	/* the marks, then what a backup cut short has safe */
+			r = 1;
 			break;
 		}
 		if (r == 0) {
@@ -814,6 +884,9 @@ int bk_step(BACKUP *b)
 			b->state = XS_BEGIN;
 			r = 1;
 		}
+		break;
+	case XS_PARTIAL:
+		r = compare_partial(b, &ans);
 		break;
 	case XS_SEND:
 		r = b->stream ? send_stream(b, &ans) : send_piece(b, &ans);

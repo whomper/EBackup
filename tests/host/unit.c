@@ -116,7 +116,7 @@ static void test_scan(void)
 	fake_clear();
 	fake_add("C:\\DOCS", 0, 0, 0, FA_DIR);
 	fake_add("C:\\DOCS\\BUDGET.XLS", 40, 101, 200, 0);	/* size and date: Changed */
-	fake_add("C:\\DOCS\\NOTES.DOC", 12, 100, 200, FA_ARCH);	/* the bit alone: Changed */
+	fake_add("C:\\DOCS\\NOTES.DOC", 12, 100, 200, FA_ARCH);	/* the bit alone: identical, Same */
 	fake_add("C:\\DOCS\\SAME.DOC", 12, 100, 200, 0);
 	fake_add("C:\\DOCS\\INVOICE.TXT", 4, 100, 200, FA_ARCH);	/* New */
 	fake_add("C:\\DOCS\\X.BAK", 4, 100, 200, FA_ARCH);	/* left out */
@@ -134,7 +134,7 @@ static void test_scan(void)
 	run(&s, &set, &m);
 	CHECK(s.nf == 7);
 	CHECK(mark_of(&s, "C:\\DOCS\\BUDGET.XLS") == SM_CHANGED);
-	CHECK(mark_of(&s, "C:\\DOCS\\NOTES.DOC") == SM_CHANGED);
+	CHECK(mark_of(&s, "C:\\DOCS\\NOTES.DOC") == SM_SAME);
 	CHECK(mark_of(&s, "C:\\DOCS\\SAME.DOC") == SM_SAME);
 	CHECK(mark_of(&s, "C:\\DOCS\\INVOICE.TXT") == SM_NEW);
 	CHECK(mark_of(&s, "C:\\DOCS\\SUB\\DEEP.TXT") == SM_SAME);
@@ -144,10 +144,10 @@ static void test_scan(void)
 	CHECK(mark_of(&s, "C:\\DOCS\\CACHE\\A.DAT") == -1);
 	CHECK(mark_of(&s, "C:\\NOTME.PRG") == -1);
 	CHECK(mark_of(&s, "C:\\AUTO\\X.ACC") == -1);
-	CHECK(s.count[SM_NEW] == 2 && s.count[SM_CHANGED] == 2 && s.count[SM_SAME] == 3);
+	CHECK(s.count[SM_NEW] == 2 && s.count[SM_CHANGED] == 1 && s.count[SM_SAME] == 4);
 	CHECK(s.count[SM_DELETED] == 1);			/* OLDPLAN.DOC */
 	CHECK(!man_find(&m, "C:\\DOCS\\OLDPLAN.DOC")->seen);
-	CHECK(s.send_bytes == 40 + 12 + 4 + 8);
+	CHECK(s.send_bytes == 40 + 4 + 8);
 	/* one listing a folder, never more: C:\DOCS, its SUB, and C:\ for the mask */
 	CHECK(fake_lists == 3 && s.folders == 3);
 	scan_free(&s);

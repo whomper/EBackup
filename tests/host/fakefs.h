@@ -22,7 +22,7 @@ void fake_add(const char *path, long size, unsigned short date, unsigned short t
 FAKEFILE *fake_find(const char *path);
 unsigned char fake_at(const FAKEFILE *f, long at);	/* its byte at, written or made */
 extern const char *fake_change_path;
-extern int fake_change_at, fake_change_every, fake_reads;
+extern int fake_change_at, fake_change_every, fake_reads, fake_bit_clears;
 /* a slow disk: each read costs fake_read_ms, and fake_read_us_kb more a KB (a hard disk whose read costs mostly
    its own, whatever its size) */
 extern int fake_read_ms, fake_read_us_kb;

@@ -122,12 +122,12 @@ speed, "Backing up Documents: BUDGET.XLS · 62% · 1 min left · 41 KB/s",
 with the progress bar. **Stop** (Undo) stops it;
 what was sent is kept, and the next backup goes on from there.
 
-A file is sent when:
-
-- its archive bit is set (TOS sets it when a file is written), or
-- its date or size is not what the last backup has (**Settings >
-  Backup > Also compare date and size**): this finds the changes on
-  disks that keep no archive bit, and from programs that don't set it.
+A file is sent when it is new, or when its date or size is not what
+the last backup has (**Settings > Backup > Also compare date and
+size**, on by default). A file whose size, date and time are the
+backup's is the same file and is not sent, its archive bit or not.
+With **Also compare date and size** off, the archive bit alone tells
+(TOS sets it when a file is written).
 
 Once the Gateway has a file safe, EBackup clears its archive bit
 (**Clear the archive bit**). A file that keeps changing while it is
@@ -179,6 +179,10 @@ beside its last backup, a folder at a time, on the right. Each file is:
 - **Changed**: different from the last backup
 - **Deleted**: in the last backup, no longer on the Atari
 - **Same**: as backed up
+
+A backup that was stopped before its end counts too: a file it already
+sent, as the file is now, is Same, so Compare shows what is still left
+to send (with the Gateway 1.95 or newer, and on a drive).
 
 A folder says how many in it are not the same. Double click a folder
 (or Return) to open it, `..` or Backspace to go up. **Ver.** is how many

@@ -860,6 +860,27 @@ static int do_begin(LREQ *r, ANS *a)
 	return 1;
 }
 
+/* what a backup cut short has safe, for Compare (an identical file is Same, decided 14 Dec 2026): begin's list with
+   nothing begun or made, empty for a set with none */
+static int do_partial(LREQ *r, ANS *a)
+{
+	char p[LP], *t = 0;
+	long len = 0;
+	if (set_dir(r, arg(r, "a"), arg(r, "s"), 0) == 0) {
+		if (pend_dir[0] && !strcmp(pend_dir, r->dir))
+			flush_safe();
+		cat(p, r->dir, "SAFE.NEW");
+		t = load(p, &len);
+	}
+	a->status = 200;
+	sb_reset(a->body);
+	sb_printf(a->body, "EBACKUP 1 partial %ld\n", 0L);
+	if (t)
+		sb_add(a->body, t, len);
+	free(t);
+	return 1;
+}
+
 static int do_put(LREQ *r, const HTTPREQ *q, ANS *a)
 {
 	char rel[LP], dest[LP], line[LP + 80];
@@ -1359,6 +1380,8 @@ int lg_request(const HTTPREQ *q, SBUF *body, long max, HTTPRESP *rs, char *err, 
 		do_file(&r, q, &a, rs);
 	else if (!strcmp(r.verb, "sets"))
 		do_sets(&r, &a);
+	else if (!strcmp(r.verb, "partial"))
+		do_partial(&r, &a);
 	else if (!strcmp(r.verb, "begin"))
 		do_begin(&r, &a);
 	else if (!strcmp(r.verb, "put"))

@@ -467,17 +467,19 @@ static void progress(void)
 		snprintf(t, sizeof(t), " %s %s: %ld folders", what == C_COMPARE ? "Comparing" : "Looking through",
 			 job_set->name, job.scan.folders);
 	} else if (job.state == XS_SEND && job.scan.send_bytes > 0) {
-		unsigned long done = job.bytes_sent, all = job.scan.send_bytes, ms;
+		/* the files a backup cut short had safe count as done (a backup that goes on doesn't open at 0%), the
+		   time left from this run's rate */
+		unsigned long sent = job.bytes_sent, done = sent + job.bytes_safe, all = job.scan.send_bytes, ms;
 		char left[24] = "";
 		if (!send_at)
 			send_at = pf_ms();	/* the time left counts from the sending, not the walk before it */
 		ms = pf_ms() - send_at;
 		pc = part_of(done, all);
 		char head[100], tail[64], sp[16];
-		if (done > 0 && done < all && ms > 5000) {
+		if (sent > 0 && done < all && ms > 5000) {
 			/* the rate so far, then the rest at it: divided first, so nothing passes 2^32 (the seconds
 			   gone times the bytes left did, and the time came out below 0, 9 Dec 2026) */
-			unsigned long rate = done / (ms / 1000);
+			unsigned long rate = sent / (ms / 1000);
 			long secs = rate ? (long)((all - done) / rate) : -1;
 			if (secs < 0)
 				;
@@ -487,7 +489,7 @@ static void progress(void)
 				snprintf(left, sizeof(left), "  \xF9  %ld s left", secs);
 		}
 		/* the speed next to the time (as EFTP's, decided 9 Dec 2026) */
-		speed_str(done, ms, sp, sizeof(sp));
+		speed_str(sent, ms, sp, sizeof(sp));
 		snprintf(head, sizeof(head), " Backing up %s: %s", job_set->name,
 			 base_name(job.scan.f[job.fi < job.scan.nf ? job.fi : 0].path));
 		snprintf(tail, sizeof(tail), "  \xF9  %d%%%s%s%s", (pc * 100) >> 10, left, sp[0] ? "  \xF9  " : "", sp);
@@ -590,9 +592,11 @@ static void finished(int r)
 		if (job.opens) {
 			/* and between them: the disk (a read, each a file's opening) and the CRC */
 			char n[160];
-			snprintf(n, sizeof(n), "reading %lu.%lu s (%ld reads, the last %ld KB), the CRC %lu.%lu s",
+			snprintf(n, sizeof(n), "reading %lu.%lu s (%ld reads, the last %ld KB), the CRC %lu.%lu s, "
+				 "the archive bits %lu.%lu s (%ld)",
 				 job.rd_ms / 1000, job.rd_ms / 100 % 10, job.opens,
-				 (job.io_step ? job.io_step : job.read_step) >> 10, job.crc_ms / 1000, job.crc_ms / 100 % 10);
+				 (job.io_step ? job.io_step : job.read_step) >> 10, job.crc_ms / 1000, job.crc_ms / 100 % 10,
+				 job.bit_ms / 1000, job.bit_ms / 100 % 10, job.bits);
 			conn_log("EBACKUP", " -- ", n, (long)strlen(n));
 		}
 	}

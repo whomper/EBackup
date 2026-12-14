@@ -83,7 +83,7 @@ unsigned char fake_byte(const FAKEFILE *f, long at)
 /* a file that changes under the reader: at its fake_change_at-th read its time moves on (every read after
    it too when fake_change_every) */
 const char *fake_change_path;
-int fake_change_at, fake_change_every, fake_reads;
+int fake_change_at, fake_change_every, fake_reads, fake_bit_clears;
 int fake_read_ms, fake_read_us_kb;
 
 /* the host's files are opened afresh each time: keeping one open is the Atari's (atari/fs_tos.c) */
@@ -131,12 +131,13 @@ int fs_stat(const char *path, FSENT *e)
 	return 0;
 }
 
-int fs_clear_archive(const char *path, long size, unsigned short date, unsigned short time)
+int fs_clear_archive(const char *path, long size, unsigned short date, unsigned short time, int attr)
 {
 	FAKEFILE *f = fake_find(path);
 	if (!f)
 		return -33;
-	if (f->size != size || f->date != date || f->time != time)
+	fake_bit_clears++;
+	if (attr < 0 && (f->size != size || f->date != date || f->time != time))
 		return 0;
 	f->attr &= ~FA_ARCH;
 	return 1;

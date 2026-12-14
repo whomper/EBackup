@@ -485,7 +485,7 @@ static void tell_running(void)
 	if (prg_ap < 0 && (prg_ap = prg_id()) < 0)
 		return;
 	all = (long)job.scan.send_bytes;
-	done = (long)job.bytes_sent;
+	done = (long)(job.bytes_sent + job.bytes_safe);	/* (a backup cut short's files safe already: done) */
 	pm = job.state < XS_SEND || all <= 0 ? 0 : done / (all / 1000 + 1);
 	post_state(job_place(), EBS_RUN, (short)(pm > 1000 ? 1000 : pm), 0, 0, 0);
 }
@@ -698,7 +698,7 @@ static void opened(void)
 	} else
 		str_copy(l_next, "Next: none: every set is by hand", sizeof(l_next));
 	if (busy_job) {
-		long all = (long)job.scan.send_bytes, done = (long)job.bytes_sent;
+		long all = (long)job.scan.send_bytes, done = (long)(job.bytes_sent + job.bytes_safe);
 		int pc = job.state < XS_SEND || all <= 0 ? 0 : (int)(done / (all / 100 + 1));
 		snprintf(l_now, sizeof(l_now), "Now: %s... %d%%", job_name, pc > 100 ? 100 : pc);
 	} else
@@ -714,7 +714,7 @@ static void opened(void)
 		db_text(&b, 2, 3, l_detail);
 		db_text(&b, 2, 4, l_next);
 		if (busy_job) {
-			long all = (long)job.scan.send_bytes, done = (long)job.bytes_sent;
+			long all = (long)job.scan.send_bytes, done = (long)(job.bytes_sent + job.bytes_safe);
 			short w = (short)(job.state < XS_SEND || all <= 0 ? 0 : (done / (all / (AW - 4) + 1)));
 			db_text(&b, 2, 6, l_now);
 			db_add(&b, G_BOX, 0, 0, 0x00011100L, 2, 7, AW - 4, 1);

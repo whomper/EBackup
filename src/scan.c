@@ -39,11 +39,12 @@ int scan_mark(const SCANSET *set, const MENT *m, const FSENT *e)
 {
 	if (!m)
 		return SM_NEW;
-	if (e->attr & FA_ARCH)
-		return SM_CHANGED;
-	if (set->datesize && (m->size != e->size || m->date != e->date || m->time != e->time))
-		return SM_CHANGED;
-	return SM_SAME;
+	/* with "Also compare date and size", a file as the Gateway has it (its size, date and time) is Same, its archive
+	   bit or not: an identical file is never marked anything else (decided 14 Dec 2026); without it the bit alone
+	   tells */
+	if (set->datesize)
+		return m->size != e->size || m->date != e->date || m->time != e->time ? SM_CHANGED : SM_SAME;
+	return e->attr & FA_ARCH ? SM_CHANGED : SM_SAME;
 }
 
 static int left_out(const char *leaveout, const char *name)
