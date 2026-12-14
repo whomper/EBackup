@@ -182,7 +182,7 @@ beside its last backup, a folder at a time, on the right. Each file is:
 
 A backup that was stopped before its end counts too: a file it already
 sent, as the file is now, is Same, so Compare shows what is still left
-to send (with the Gateway 1.95 or newer, and on a drive).
+to send (with the Gateway 1.97 or newer, and on a drive).
 
 A folder says how many in it are not the same. Double click a folder
 (or Return) to open it, `..` or Backspace to go up. **Ver.** is how many
