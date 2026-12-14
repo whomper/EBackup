@@ -127,6 +127,10 @@ a 403 with the browser's page, "cf-mitigated: challenge" and
 didn't get through in time, as a 504 with "X-Gateway-Check: failed".
 Nothing of the browser's pass leaves it (no cookie, no User-Agent:
 EWeb's design rules that out).
+A picture the check keeps from webgate, on the host the browser's tab
+shows (a forum's avatars, 12 Dec 2026), is fetched by the tab's page,
+same-origin (webgate-ext), the pass staying in the browser: only a
+picture comes back, made as any picture; else the check as it came.
 
 EWeb's cookies (--browser, decided 2 Dec 2026): a snapshot request's
 Cookie header (EWeb's cookies for that address) goes to the browser with
@@ -196,6 +200,8 @@ Only standard Python 3 is needed, and aeragate.py next to it.
 """
 
 import argparse
+import base64
+import binascii
 import codecs
 import gzip
 import html
@@ -212,7 +218,7 @@ import threading
 import time
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, parse_qsl, urlsplit
+from urllib.parse import parse_qs, parse_qsl, urlsplit, urlunsplit
 
 import aeragate
 import translateclient
@@ -234,6 +240,8 @@ def theirs(name, skip=HOP_BY_HOP):
     return n not in skip and not n.startswith("x-gateway-")
 
 PIECE = 65536
+TAB_FETCH_MAX = 8 << 20     # a picture the browser's tab fetches past Cloudflare's check, at most
+TAB_FETCH_WAIT = 20         # seconds webgate waits for it
 PICTURE_MAX = 40 << 20  # the most of a picture's file webgate takes in to make smaller
 PICTURE_PIXELS = 40_000_000     # and the most pixels it unpacks: a few kilobytes can claim gigabytes
 PALETTES_KEPT = 16              # the Ataris' colours kept for pens, the oldest dropped
@@ -701,7 +709,10 @@ def make_picture(data, fit, deep=False):
                 out, "PNG", optimize=True, pnginfo=info)
             body, ctype = out.getvalue(), "image/png"
         else:
-            im.save(out, "JPEG", quality=90 if deep else 80, optimize=True, progressive=False)
+            # a source that wasn't a JPEG has its colours whole: keep them
+            # (4:4:4; 4:2:0 smeared coloured text in a WebP, 12 Dec 2026)
+            im.save(out, "JPEG", quality=90 if deep else 80, optimize=True, progressive=False,
+                    subsampling=2 if fmt in ("JPEG", "MPO") else 0)
             jpg = out.getvalue()
             com = b"webgate " + mark.encode()
             # the comment first, after SOI (Pillow before 9.4 can't write one)
@@ -893,6 +904,10 @@ class Bridge:
             self.polled = time.monotonic()
             return w
 
+    def on_host(self, host):
+        """the browser's tab is on that host (it has passed its check)"""
+        return bool(host) and self.shown is not None and urlsplit(self.shown).hostname == host
+
     def give(self, id, snap):
         """what the extension sent; one that came too late is dropped"""
         with self.cv:
@@ -958,10 +973,20 @@ def picture_answer(resp, conn, u, port, want):
         return "webgate: the picture from %s is too big\n" % u.hostname
     if resp.will_close:
         UP.drop(u.scheme, u.hostname, port)
+    data, headers, note = picture_made(data, want, resp.getheaders())
+    tls = tls_of(conn)
+    if tls:
+        headers.append(("X-Gateway-TLS", tls))
+    return Answer(resp.status, resp.reason, headers, data, note)
+
+
+def picture_made(data, want, theirs_headers):
+    """a picture's bytes as the Atari's pens (make_pens), else as the page
+    can show it (make_picture), or as they came: (data, headers, note)"""
     pens = make_pens(data, want) if want["pens"] else None
     made = (pens[0], "application/x-aera-pens", pens[1]) if pens else make_picture(data, want["fit"], want["deep"])
     skip = HOP_BY_HOP | ({"content-type", "content-length"} if made else set())
-    headers = [(k, v) for k, v in resp.getheaders() if theirs(k, skip)]
+    headers = [(k, v) for k, v in theirs_headers if theirs(k, skip)]
     if made:
         data = made[0]
         headers += [("Content-Type", made[1]), ("X-Gateway-Picture", made[2])]
@@ -969,10 +994,7 @@ def picture_answer(resp, conn, u, port, want):
         headers.append(("X-Gateway-Pens", pens[2]))    # which aerapens made them, for tracing
         if want["soft"]:
             headers.append(("X-Gateway-Soft", str(want["soft"])))   # made with that share (byte 7)
-    tls = tls_of(conn)
-    if tls:
-        headers.append(("X-Gateway-TLS", tls))
-    return Answer(resp.status, resp.reason, headers, data, " (%s)" % made[2] if made else "")
+    return data, headers, " (%s)" % made[2] if made else ""
 
 
 def picture_want(value):
@@ -1341,7 +1363,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(504 if isinstance(e, socket.timeout) else 502,
                            "webgate: can't reach %s (%s)\n" % (u.hostname, e))
                 return
-        if want["fit"] and self.command == "GET" and resp.status == 200 and \
+        if Config.browser and not self.for_browser and self.command == "GET" and resp.status in (403, 503) and \
+                (resp.getheader("cf-mitigated") or "").lower() == "challenge" and \
+                (want["fit"] or (self.headers.get("Accept") or "").lower().startswith("image/")) and \
+                BRIDGE.on_host(u.hostname):
+            self.through_tab(resp, conn, u, port, want)
+        elif want["fit"] and self.command == "GET" and resp.status == 200 and \
                 (resp.getheader("Content-Type") or "").lower().startswith("image/") and \
                 (resp.getheader("Content-Encoding") or "identity").lower() == "identity":
             self.picture(resp, conn, u, port, want)
@@ -1354,6 +1381,36 @@ class Handler(BaseHTTPRequestHandler):
             self.translated(resp, conn, u, port, tr)
         else:
             self.pass_on(resp, conn, u, port)
+
+    def through_tab(self, resp, conn, u, port, want):
+        """a picture Cloudflare's check kept from webgate, on the host the
+        browser's tab has passed it on (an avatar on a forum, 12 Dec 2026):
+        fetched by the tab itself, same-origin, so the pass never leaves
+        the browser; only a picture comes back (TAB_FETCH_MAX at most),
+        made as any picture. Otherwise the check as it came"""
+        try:
+            first = resp.read(64 << 10)
+        except (OSError, http.client.HTTPException):
+            first = b""
+        UP.drop(u.scheme, u.hostname, port)
+        check = Answer(resp.status, resp.reason, [(k, v) for k, v in resp.getheaders() if theirs(k)], first)
+        got = BRIDGE.ask("", TAB_FETCH_WAIT, fetch=urlunsplit(u))
+        data = None
+        if got and got.get("status") == 200 and str(got.get("type") or "").lower().startswith("image/") and \
+                urlsplit(str(got.get("url") or "")).hostname == u.hostname:
+            try:
+                data = base64.b64decode(str(got.get("b64") or ""), validate=True)
+            except (ValueError, binascii.Error):
+                data = None
+        if not data or len(data) > TAB_FETCH_MAX:
+            self.send_answer(check, " (the check: the tab didn't fetch it)")
+            return
+        kind = str(got["type"]).split(";")[0].strip()
+        if want["fit"]:
+            data, headers, note = picture_made(data, want, [("Content-Type", kind)])
+        else:
+            headers, note = [("Content-Type", kind)], ""
+        self.send_answer(Answer(200, "OK", headers, data, " (through the browser's tab)" + note))
 
     def picture_ask(self):
         """this request's X-Gateway-Picture (picture_want)"""
@@ -1609,7 +1666,7 @@ class Handler(BaseHTTPRequestHandler):
             snap = BRIDGE.ask(url, Config.snapshot_wait)
             if snap:
                 title = snap.get("title") or url
-        n = int(time.time() * 10)
+        n = live_n()
         if BRIDGE.gone():
             why = BRIDGE.why()
             screen = LIVE_GONE % {"why": html.escape(why[0].upper() + why[1:], quote=False)}
@@ -1844,7 +1901,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(data)
-        self.note(200, len(data), " (a press: %d changed)" % (len(out) - 1))
+        # (how long the page took to be quiet, and why the answer grew, if it
+        # did: the press's own numbers, never what it changed)
+        ms = got.get("ms")
+        ms = " in %d ms" % ms if isinstance(ms, int) and 0 <= ms < 10 ** 6 else ""
+        why = {"parts": ", too many parts: what holds them", "half": ", over half the page: the body"}.get(got.get("why"), "")
+        self.note(200, len(data), " (a press: %d changed%s%s)" % (len(out) - 1, ms, why))
 
     def pass_on(self, resp, conn, u, port, first=b"", extra=()):
         """the answer to the Atari as it comes, a piece at a time (first:
@@ -1893,6 +1955,21 @@ LIVE = {}           # EWeb's page size (page), and the last picture's place and 
 LIVE_VIEW = (1024, 768)     # the browser's view when EWeb gives no size (as the screen was before 1.16)
 LIVE_ROW = 30               # the Go to row above the picture, in EWeb's first screen
 
+
+
+LIVE_N = threading.Lock()
+
+
+def live_n():
+    """a number for this page's picture, one no earlier page had: the time
+    in tenths of a second (so that EWeb's cache keeps no older picture after
+    a restart), and one more than the last when two pages come in the same
+    tenth (without Nagle's waits they do, and the second showed the first
+    one's picture)"""
+    with LIVE_N:
+        n = max(int(time.time() * 10), LIVE.get("last_n", 0) + 1)
+        LIVE["last_n"] = n
+    return n
 
 def live_shot():
     """the browser's screen now ({"pic", "w", "ox", "oy", "areas", "typing"}),

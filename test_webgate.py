@@ -2,6 +2,7 @@
 # Copyright (C) 2026 AERA | Erez Yaary
 """Tests for webgate: the proxy against a local server, as EWeb uses it."""
 
+import base64
 import contextlib
 import gzip
 import http.client
@@ -84,6 +85,52 @@ DOCS = {
                                             for i in range(1700)) + "</body></html>").encode()),
 }
 
+
+def heard(said, text, seconds=3):
+    """wait for webgate's log line: it is said on the server's thread after
+    the answer is sent, so a test that reads the answer may be there first"""
+    for _ in range(int(seconds / 0.02)):
+        if any(text in s for s in said):
+            return True
+        time.sleep(0.02)
+    return False
+
+
+
+class ChromaTest(unittest.TestCase):
+    def test_a_webp_keeps_its_colours_whole(self):
+        """a picture that wasn't a JPEG is made a JPEG at 4:4:4, so coloured
+        text on white isn't smeared (a WebP screenshot, 12 Dec 2026); a JPEG
+        keeps 4:2:0"""
+        from PIL import Image, ImageDraw
+        im = Image.new("RGB", (640, 480), "white")
+        d = ImageDraw.Draw(im)
+        for y in range(20, 460, 24):
+            d.text((10, y), "movem.l d0-d7/a0-a6,-(sp)", fill=(220, 0, 0))
+        for fmt, want in (("WEBP", 0), ("JPEG", 2)):
+            src = io.BytesIO()
+            im.save(src, fmt, quality=80)
+            made = webgate.make_picture(src.getvalue(), 616)
+            self.assertIsNotNone(made, fmt)
+            out = Image.open(io.BytesIO(made[0]))
+            self.assertEqual(out.format, "JPEG", fmt)
+            from PIL import JpegImagePlugin
+            self.assertEqual(JpegImagePlugin.get_sampling(out), want, fmt)
+
+
+class LiveNumberTest(unittest.TestCase):
+    def test_one_tenth_two_pages(self):
+        """two live view pages in one tenth of a second (without Nagle's
+        waits): each its own picture's number, so that the second's
+        shot.jpg is the screen now, not the first one's kept picture"""
+        with unittest.mock.patch.dict(webgate.LIVE, clear=True), \
+                unittest.mock.patch.object(webgate.time, "time", lambda: 1796839888.42):
+            a, b = webgate.live_n(), webgate.live_n()
+        self.assertEqual(a, 17968398884)
+        self.assertEqual(b, a + 1)
+        with unittest.mock.patch.dict(webgate.LIVE, clear=True):
+            later = webgate.live_n()
+        self.assertGreater(later, b)        # the time again once it is past
 
 class NagleTest(unittest.TestCase):
     """each answer at once: with Nagle on, a kept-open connection's answers
@@ -1411,6 +1458,7 @@ class SnapshotTest(unittest.TestCase):
                              {"X-Gateway-Snapshot": "1", "Referer": "https://example.com/forum/",
                               "Content-Type": "application/x-www-form-urlencoded; charset=utf-8",
                               "Cookie": "member=7; cf_clearance=abc"})
+            self.assertTrue(heard(said, "a form, through the browser"))
         t.join()
         self.assertEqual(r.status, 200)
         w = seen[0]
@@ -1596,6 +1644,7 @@ class PressTest(unittest.TestCase):
                 {"path": "1.2", "tag": "<script>", "html": "<p>a bad name</p>"},
                 {"path": "1.3.1", "tag": "li", "html": "<li>two</li>"}]},
                 headers={"Cookie": "member=7; cf_clearance=abc"})
+            self.assertTrue(heard(said, "a press:"))
         self.assertEqual(w["press"], {"page": "ab12-cd", "el": 3})
         self.assertEqual(w["url"], "")
         self.assertEqual(w["cookies"], [{"name": "member", "value": "7"}])
@@ -1802,6 +1851,69 @@ class CheckTest(unittest.TestCase):
         self.assertIsNone(r.getheader("X-Gateway-Check"))
         self.assertIsNone(webgate.BRIDGE.wanted)
         self.assertEqual(CheckSite.seen[-1], ("/smiley.gif", "mine=1", "EWeb/0.33 (Atari Falcon030)"))
+
+    def avatar(self, answer, headers=None, on_host=True):
+        """a picture behind the check, asked for as EWeb asks: the
+        extension's turn (its request and answer), and the answer to EWeb"""
+        webgate.BRIDGE.shown = (self.base if on_host else "https://elsewhere.example") + "/forum"
+        seen = []
+        t = threading.Thread(target=lambda: seen.append(self.extension(answer)))
+        t.start()
+        c = http.client.HTTPConnection("127.0.0.1", self.gw.server_address[1], timeout=30)
+        self.addCleanup(c.close)
+        h = {"User-Agent": "EWeb/0.33 (Atari Falcon030)", "Accept": "image/png,image/gif;q=0.9"}
+        h.update(headers or {})
+        c.request("GET", self.base + "/smiley.gif", headers=h)
+        r = c.getresponse()
+        data = r.read()
+        t.join()
+        return seen[0], r, data
+
+    def test_a_picture_behind_the_check_through_the_tab(self):
+        """an avatar Cloudflare keeps from webgate, on the host the tab has
+        passed the check on, is fetched by the tab's page (a forum's
+        avatars, 12 Dec 2026), and made as any picture; the log names no
+        path"""
+        from PIL import Image
+        out = io.BytesIO()
+        Image.new("RGB", (400, 300), (200, 40, 40)).save(out, "PNG")
+        png = out.getvalue()
+        said = []
+        with unittest.mock.patch.object(webgate.Config, "verbose", True), \
+                unittest.mock.patch.object(webgate.aeragate, "say", said.append):
+            w, r, data = self.avatar({"status": 200, "type": "image/png", "url": self.base + "/smiley.gif",
+                                      "b64": base64.b64encode(png).decode()},
+                                     {"X-Gateway-Picture": "fit=100"})
+            self.assertTrue(heard(said, "through the browser's tab"))
+        self.assertEqual(w["fetch"], self.base + "/smiley.gif")
+        self.assertEqual(w["url"], "")
+        self.assertEqual(r.status, 200)
+        self.assertIsNone(r.getheader("cf-mitigated"))
+        self.assertEqual(Image.open(io.BytesIO(data)).size[0], 100)
+        self.assertNotIn("smiley", "\n".join(said))
+        # without X-Gateway-Picture, as it came from the tab
+        w, r, data = self.avatar({"status": 200, "type": "image/png", "url": self.base + "/smiley.gif",
+                                  "b64": base64.b64encode(png).decode()})
+        self.assertEqual((r.status, r.getheader("Content-Type"), data), (200, "image/png", png))
+
+    def test_behind_the_check_anything_else_as_it_came(self):
+        for answer in ({"status": 200, "type": "text/html", "url": self.base + "/smiley.gif",
+                        "b64": base64.b64encode(b"<p>not a picture").decode()},
+                       {"status": 403, "type": "text/html", "url": self.base + "/smiley.gif"},
+                       {"status": 200, "type": "image/png", "url": "https://elsewhere.example/smiley.gif",
+                        "b64": base64.b64encode(b"\x89PNG").decode()},
+                       {"status": 200, "type": "image/png", "url": self.base + "/smiley.gif", "b64": "not base64!"},
+                       {"none": True}):
+            _, r, data = self.avatar(answer, {"X-Gateway-Picture": "fit=100"})
+            self.assertEqual((r.status, r.getheader("cf-mitigated"), data), (403, "challenge", CF_CHECK), answer)
+
+    def test_behind_the_check_on_another_host_not_asked(self):
+        """the tab on another host (it hasn't passed this one's check): the
+        check as it came, and the browser not asked"""
+        webgate.BRIDGE.shown = "https://elsewhere.example/forum"
+        r, data = self.ask("/smiley.gif", accept="image/png,image/gif;q=0.9")
+        self.assertEqual((r.status, data), (403, CF_CHECK))
+        self.assertIsNone(webgate.BRIDGE.wanted)
 
     def test_without_the_browser_as_it_came(self):
         webgate.Config.browser = False
