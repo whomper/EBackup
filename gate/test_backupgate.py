@@ -14,6 +14,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import zlib
 from http.server import ThreadingHTTPServer
@@ -333,6 +334,10 @@ class Gate(unittest.TestCase):
             self.manifest(a, s)
             st, out, _ = self.req("GET", "/v1/file?" + q(a=a, s=s, p="C:\\R.BIN"))
             self.assertEqual((st, out), (200, data))
+            for _ in range(200):            # (told once the last byte is written: the reader may be first)
+                if calls:
+                    break
+                time.sleep(0.01)
             self.assertEqual([c[1:3] for c in calls], [("out", 5120)])
             del calls[:]
             st, out, _ = self.req("POST", "/v1/put?" + q(a=a, s="NoBegin", p="C:\\X", off=0, size=1, date=0,
