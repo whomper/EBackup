@@ -114,6 +114,7 @@ void bold_at(short x, short y, const char *s, short n, short cols, short flags, 
 void bold_forget(void);
 void *st_ram(long n);
 void text_at(short x, short y, const char *s, long n, short cols, short flags);
+long wrap_text(const char *s, long n, short width, long *breaks, long max);	/* where each row begins */
 void hline(short x1, short x2, short y);
 void frame(GRECT *r, short color);
 void line_col(short x1, short y1, short x2, short y2, short color);
@@ -203,7 +204,8 @@ void keys_flush(void);
 #include "hebkey.h"
 void main_badge_later(int erase);
 void main_badge_now(void);
-void size_str(long n, char *out, int size);	/* "980 bytes", "12 KB", "1.4 MB" */
+void size_str(unsigned long n, char *out, int size);	/* "980 bytes", "12 KB", "1.4 MB", "3.2 GB" */
+void size_kb_str(unsigned long kb, char *out, int size);	/* the same from KB */
 
 #define K_ALT 0x08
 #define KEY_SCAN(k)  (((unsigned short)(k)) >> 8)

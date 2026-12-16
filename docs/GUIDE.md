@@ -97,6 +97,9 @@ to leave out, and when. EBackup keeps up to 16 sets. **Backup > New set...** (^N
 **Edit set...** (^I) changes the chosen one, **Delete set...** (Del)
 removes it from the list; its backups stay where they are.
 
+The list on the left shows each set's name and, under it, its folders
+and when it is backed up, on as many lines as the pane's width needs.
+
 - **Name**: what the set is called, here and on the Gateway.
 - **Folders**: **Add folder...** picks one; everything in it is backed
   up, folders inside it too. A name with `*` or `?` at the end, such as

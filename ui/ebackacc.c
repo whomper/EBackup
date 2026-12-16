@@ -234,15 +234,30 @@ static const char *machine_name(void)
 	return "ST";
 }
 
-void size_str(long n, char *out, int size)
+/* "980 bytes", "12 KB", "1.4 MB", "3.2 GB": unsigned, so a whole drive's 2 GB and more (its sign took it below 0,
+   16 Dec 2026) */
+void size_str(unsigned long n, char *out, int size)
 {
 	if (n < 1024)
-		snprintf(out, size, "%ld bytes", n);
-	else if (n < 1024L * 1024)
-		snprintf(out, size, "%ld KB", (n + 512) >> 10);
-	else {
-		long t = (n >> 10) * 10 / 1024;
-		snprintf(out, size, "%ld.%ld MB", t / 10, t % 10);
+		snprintf(out, size, "%lu bytes", n);
+	else if (n < 1024UL * 1024)
+		snprintf(out, size, "%lu KB", (n + 512) >> 10);
+	else
+		size_kb_str(n >> 10, out, size);
+}
+
+/* a size given in KB (a Gateway's thousands of MB): "12 KB", "1.4 MB", "3.2 GB" */
+void size_kb_str(unsigned long kb, char *out, int size)
+{
+	unsigned long t;
+	if (kb < 1024)
+		snprintf(out, size, "%lu KB", kb);
+	else if (kb < 1024UL * 1024) {
+		t = kb * 10 / 1024;		/* tenths of a MB */
+		snprintf(out, size, "%lu.%lu MB", t / 10, t % 10);
+	} else {
+		t = (kb >> 10) * 10 / 1024;	/* tenths of a GB */
+		snprintf(out, size, "%lu.%lu GB", t / 10, t % 10);
 	}
 }
 

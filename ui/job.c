@@ -38,7 +38,7 @@ static const char *roots[MAXFOLDER];
 
 /* the Gateway answered when last asked: 1 yes, 0 no, -1 not asked */
 static short gate_ok = -1;
-static long gate_bytes;
+static unsigned long gate_kb;		/* what this Atari's sets hold on the Gateway, in KB (bytes passed 2 GB) */
 
 int job_can(short cmd)
 {
@@ -77,7 +77,7 @@ static void info_line(void)
 		main_info_line(t);
 		return;
 	}
-	size_str(gate_bytes, sz, sizeof(sz));
+	size_kb_str(gate_kb, sz, sizeof(sz));
 	snprintf(t, sizeof(t), " Gateway: %s%s  \xF9  %d set%s  \xF9  %s on the Gateway", opt.gate,
 		 gate_ok > 0 ? ", connected" : "", nsets, nsets == 1 ? "" : "s", sz);
 	main_info_line(t);
@@ -86,7 +86,7 @@ static void info_line(void)
 void job_about_line(char *out, int n)
 {
 	char sz[24];
-	size_str(gate_bytes, sz, sizeof(sz));
+	size_kb_str(gate_kb, sz, sizeof(sz));
 	if (gate_ok > 0)
 		snprintf(out, n, "%d set%s  \xF9  %s on the Gateway", nsets, nsets == 1 ? "" : "s", sz);
 	else
@@ -106,6 +106,19 @@ void job_info(void)
 	info_line();
 }
 
+/* a byte count as the Gateway writes it, in KB: read a digit at a time, as a set passes the 2 GB a long holds
+   (strtol stopped there, and the sets' sum went below 0, 16 Dec 2026) */
+static unsigned long kb_of(const char *p)
+{
+	unsigned long kb = 0, lo = 0;
+	while (*p >= '0' && *p <= '9') {
+		lo = lo * 10 + (unsigned long)(*p++ - '0');
+		kb = kb * 10 + (lo >> 10);
+		lo &= 1023;
+	}
+	return kb + (lo >= 512);
+}
+
 /* one short question to the Gateway: is it there, and what this Atari's sets hold on it (3 s at most) */
 void job_gateway_line(void)
 {
@@ -115,7 +128,7 @@ void job_gateway_line(void)
 	HTTPRESP rs;
 	char err[100];
 	gate_ok = -1;
-	gate_bytes = 0;
+	gate_kb = 0;
 	info_line();
 	if (!opt.gate[0] || main_h <= 0)
 		return;
@@ -137,7 +150,7 @@ void job_gateway_line(void)
 			for (k = 0; k < 4 && tab; k++)
 				tab = strchr(tab + 1, '\t');
 			if (tab)
-				gate_bytes += strtol(tab + 1, 0, 10);
+				gate_kb += kb_of(tab + 1);
 			p = nl ? nl + 1 : 0;
 		}
 	} else {

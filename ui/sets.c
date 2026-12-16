@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 AERA | Erez Yaary */
 /*
- * sets.c - the left pane: the backup sets, as the design shows them, two
- * rows a set, its name and under it its folders and when it is backed up
- * ("C:\DOCS, daily 18:00"). A click or the arrows choose a set (on the
+ * sets.c - the left pane: the backup sets, as the design shows them, its
+ * name and under it its folders and when it is backed up ("C:\DOCS, daily
+ * 18:00"), on as many rows as the pane's width needs (cut at the divider
+ * before, 16 Dec 2026). A click or the arrows choose a set (on the
  * press, guidelines 5.8); its double click or Return compares it; the
  * right button or Insert opens its menu (decided 8 Dec 2026). Drawn and
  * selected the way EFTP's file panes are (its ui/files.c).
@@ -17,6 +18,43 @@
 #include "util.h"
 
 static short cur = -1;			/* the chosen set, or -1 */
+
+/* each set's first row (its name), and the rows after the last set: the details wrapped to the pane's width */
+#define DETAIL_ROWS 8			/* the most a set's details take */
+static short first_row[MAXSET + 1];
+static short lay_cols = -1;
+
+static void detail(const BSET *s, char *out, int size);
+
+static void layout(void)
+{
+	short k, cols = win_cols(&w_sets) - 1;
+	char t[300];
+	long br[DETAIL_ROWS];
+	first_row[0] = 0;
+	for (k = 0; k < nsets; k++) {
+		long n;
+		detail(sets[k], t, sizeof(t));
+		n = wrap_text(t, (long)strlen(t), cols, br, DETAIL_ROWS);
+		first_row[k + 1] = first_row[k] + 1 + (short)(n > 0 ? n : 1);
+	}
+	lay_cols = cols + 1;
+	w_sets.total = first_row[nsets];
+}
+
+/* the set a row is of (the sets are few: looked through) */
+static short set_of(long row)
+{
+	short k = 0;
+	while (k < nsets - 1 && first_row[k + 1] <= row)
+		k++;
+	return k;
+}
+
+static short rows_of(short k)
+{
+	return first_row[k + 1] - first_row[k];
+}
 
 BSET *sets_chosen(void)
 {
@@ -98,9 +136,9 @@ static void draw(WIN *w, GRECT *clip)
 	GRECT r;
 	if (flip_a >= 0 || flip_b >= 0) {
 		win_clip_rows(w, clip, &i, &end);
-		for (; i < (long)nsets * 2 && i < end; i++) {
-			short y = w->work.y + w->head_h + (short)(i - w->top) * ch, p[4];
-			if ((i >> 1) != flip_a && (i >> 1) != flip_b)
+		for (; i < w->total && i < end; i++) {
+			short y = w->work.y + w->head_h + (short)(i - w->top) * ch, p[4], k = set_of(i);
+			if (k != flip_a && k != flip_b)
 				continue;
 			p[0] = clip->x;
 			p[2] = clip->x + clip->w - 1;
@@ -113,12 +151,15 @@ static void draw(WIN *w, GRECT *clip)
 		return;
 	}
 	fill(clip, 0);
+	if (lay_cols != cols)
+		layout();
 	text_ground = 0;
 	win_clip_rows(w, clip, &i, &end);
-	for (; i < (long)nsets * 2 && i < end; i++) {
-		const BSET *s = sets[i >> 1];
+	for (; i < w->total && i < end; i++) {
+		short k = set_of(i), line = (short)(i - first_row[k]);
+		const BSET *s = sets[k];
 		short y = w->work.y + w->head_h + (short)(i - w->top) * ch;
-		int lit = (i >> 1) == cur;
+		int lit = k == cur;
 		/* the chosen set's rows in black and white on a 68000: drawn plainly by the CPU, then turned over
 		   (the VDI's white on black took an 8 MHz ST 15 ms a row more, 8 Dec 2026) */
 		int xr = lit && !colour && scr_cpu_wins(), dl = lit && !xr;
@@ -129,13 +170,23 @@ static void draw(WIN *w, GRECT *clip)
 		r.h = ch;
 		if (dl)
 			fill(&r, pen[P_SEL]);
-		if (!(i & 1)) {
+		if (!line) {
 			text_at(x0, y, s->name, (long)strlen(s->name), cols, (dl ? TX_INVERSE : 0) | TX_RIGHT);
 		} else {
+			/* the details' line-th row, wrapped after a ", " where it can */
+			long br[DETAIL_ROWS], n, len, a, b;
 			detail(s, t, sizeof(t));
-			text_pen = lit ? 1 : pen[P_DIM];
-			text_at(x0 + cw, y, t, (long)strlen(t), cols - 1, (dl ? TX_INVERSE : 0) | TX_LTR);
-			text_pen = 1;
+			len = (long)strlen(t);
+			n = wrap_text(t, len, cols - 1, br, DETAIL_ROWS);
+			if (line - 1 < n) {
+				a = br[line - 1];
+				b = line < n ? br[line] : len;
+				while (b > a && t[b - 1] == ' ')
+					b--;
+				text_pen = lit ? 1 : pen[P_DIM];
+				text_at(x0 + cw, y, t + a, b - a, cols - 1, (dl ? TX_INVERSE : 0) | TX_LTR);
+				text_pen = 1;
+			}
 		}
 		if (xr) {
 			short p[4];
@@ -162,16 +213,16 @@ void sets_choose(BSET *s)
 	win_batch(1);
 	{
 		long top = w_sets.top;
-		win_ensure_visible(&w_sets, (long)cur * 2 + 1);
-		win_ensure_visible(&w_sets, (long)cur * 2);
+		win_ensure_visible(&w_sets, (long)first_row[cur + 1] - 1);
+		win_ensure_visible(&w_sets, (long)first_row[cur]);
 		if (old >= 0 && top == w_sets.top && !colour && scr_cpu_wins()) {
 			flip_a = old;	/* (a scroll drew the pane whole: then drawn) */
 			flip_b = cur;
 		}
 	}
 	if (old >= 0)
-		win_redraw_lines(&w_sets, (long)old * 2, 2);
-	win_redraw_lines(&w_sets, (long)cur * 2, 2);
+		win_redraw_lines(&w_sets, (long)first_row[old], rows_of(old));
+	win_redraw_lines(&w_sets, (long)first_row[cur], rows_of(cur));
 	files_show(0, 0);
 	files_title(s->name);	/* the right pane's name with its emptying, at the next turn */
 	win_batch(0);
@@ -184,24 +235,25 @@ static void rclick(WIN *w, short mx, short my);
 static void click(WIN *w, short mx, short my, short clicks, short kstate)
 {
 	long row = w->top + (my - w->work.y - w->head_h) / ch;
-	short id, dbl, k, dx, dy;
+	short id, dbl, k, pu, dx, dy;
 	GRECT r;
 	(void)clicks;
 	(void)kstate;
-	if (row < 0 || row >= (long)nsets * 2)
+	if (row < 0 || row >= w->total)
 		return;
 	/* 5.8: chosen on the press; a double click's release on it compares */
-	id = (short)(0x2000 | (row >> 1));
+	k = set_of(row);
+	id = (short)(0x2000 | k);
 	dbl = (short)press_double(id, mx, my);
-	k = (short)press_update_begin();
-	win_pressing(1);
-	sets_choose(sets[row >> 1]);
-	win_pressing(0);
-	press_update_end(k);
 	r.x = w->work.x;
-	r.y = w->work.y + w->head_h + (short)(((row & ~1L) - w->top) * ch);
+	r.y = w->work.y + w->head_h + (short)((first_row[k] - w->top) * ch);
 	r.w = w->work.w;
-	r.h = 2 * ch;
+	r.h = rows_of(k) * ch;
+	pu = (short)press_update_begin();
+	win_pressing(1);
+	sets_choose(sets[k]);
+	win_pressing(0);
+	press_update_end(pu);
 	if (press_track(&r, mx, my, 0, win_message, &dx, &dy) == PRESS_IN && dbl)
 		ui_command(C_COMPARE);
 }
@@ -218,9 +270,9 @@ static void rclick(WIN *w, short mx, short my)
 	const char *p[6];
 	long row = w->top + (my - w->work.y - w->head_h) / ch;
 	short i, r;
-	if (row < 0 || row >= (long)nsets * 2)
+	if (row < 0 || row >= w->total)
 		return;
-	sets_choose(sets[row >> 1]);
+	sets_choose(sets[set_of(row)]);
 	for (i = 0; i < 6; i++) {
 		/* '~' greys what can't apply (popup.h) */
 		snprintf(lab[i], sizeof(lab[i]), "%s%s", cmd[i] && !job_can(cmd[i]) ? "~" : "", items[i]);
@@ -254,7 +306,7 @@ static int key(WIN *w, short kstate, short k)
 		return 1;
 	case 0x52:	/* Insert: the set's menu (D16) */
 		if (cur >= 0) {
-			long r = (long)cur * 2 - w_sets.top;
+			long r = (long)first_row[cur] - w_sets.top;
 			rclick(&w_sets, w_sets.work.x + 4 * cw, w_sets.work.y + w_sets.head_h + (short)(r < 0 ? 0 : r) * ch + ch / 2);
 		}
 		return 1;
@@ -269,7 +321,7 @@ void sets_reload(void)
 		cur = nsets - 1;
 	if (cur < 0 && nsets)
 		cur = 0;
-	w_sets.total = (long)nsets * 2;
+	layout();
 	win_title(&w_sets, "Backup sets");	/* the design's */
 	win_title(&w_files, cur >= 0 ? sets[cur]->name : "");
 	win_sliders(&w_sets);
@@ -280,6 +332,18 @@ void sets_reload(void)
 	menu_update();
 }
 
+/* the pane wider or narrower: the details wrapped again, the rows after them where they now are */
+static void resized(WIN *w)
+{
+	long max;
+	if (win_cols(w) == lay_cols)
+		return;
+	layout();
+	max = w->total - win_rows(w);
+	if (w->top > max)
+		w->top = max > 0 ? max : 0;
+}
+
 void sets_init(void)
 {
 	w_sets.pane = 1;
@@ -288,6 +352,7 @@ void sets_init(void)
 	w_sets.click = click;
 	w_sets.rclick = rclick;
 	w_sets.key = key;
+	w_sets.resized = resized;
 	w_sets.head_h = 0;
 	str_copy(w_sets.title, "Backup sets", sizeof(w_sets.title));
 }
