@@ -19,24 +19,37 @@
 
 static short cur = -1;			/* the chosen set, or -1 */
 
-/* each set's first row (its name), and the rows after the last set: the details wrapped to the pane's width */
+/* each set's first row (its name), and the rows after the last set: the details wrapped to the pane's width, made
+   once when the width or the sets change and kept (made again at each redraw, they took an 8 MHz ST's Tab 10 ms more
+   and Back up now's key 20, 16 Dec 2026) */
 #define DETAIL_ROWS 8			/* the most a set's details take */
+#define DETAIL_MAX 300			/* a set's details, as the two rows had them */
 static short first_row[MAXSET + 1];
 static short lay_cols = -1;
+static char det[MAXSET][DETAIL_MAX];	/* each set's details */
+static short det_at[MAXSET][DETAIL_ROWS + 1];	/* where each of its rows begins, and its end */
 
 static void detail(const BSET *s, char *out, int size);
 
 static void layout(void)
 {
 	short k, cols = win_cols(&w_sets) - 1;
-	char t[300];
 	long br[DETAIL_ROWS];
 	first_row[0] = 0;
 	for (k = 0; k < nsets; k++) {
-		long n;
-		detail(sets[k], t, sizeof(t));
-		n = wrap_text(t, (long)strlen(t), cols, br, DETAIL_ROWS);
-		first_row[k + 1] = first_row[k] + 1 + (short)(n > 0 ? n : 1);
+		long n, len, j;
+		char *t = det[k];
+		detail(sets[k], t, DETAIL_MAX);
+		len = (long)strlen(t);
+		n = wrap_text(t, len, cols, br, DETAIL_ROWS);
+		if (n < 1) {
+			n = 1;
+			br[0] = 0;
+		}
+		for (j = 0; j < n; j++)
+			det_at[k][j] = (short)br[j];
+		det_at[k][n] = (short)len;
+		first_row[k + 1] = first_row[k] + 1 + (short)n;
 	}
 	lay_cols = cols + 1;
 	w_sets.total = first_row[nsets];
@@ -163,7 +176,6 @@ static void draw(WIN *w, GRECT *clip)
 		/* the chosen set's rows in black and white on a 68000: drawn plainly by the CPU, then turned over
 		   (the VDI's white on black took an 8 MHz ST 15 ms a row more, 8 Dec 2026) */
 		int xr = lit && !colour && scr_cpu_wins(), dl = lit && !xr;
-		char t[300];
 		r.x = w->work.x;
 		r.y = y;
 		r.w = w->work.w;
@@ -173,20 +185,14 @@ static void draw(WIN *w, GRECT *clip)
 		if (!line) {
 			text_at(x0, y, s->name, (long)strlen(s->name), cols, (dl ? TX_INVERSE : 0) | TX_RIGHT);
 		} else {
-			/* the details' line-th row, wrapped after a ", " where it can */
-			long br[DETAIL_ROWS], n, len, a, b;
-			detail(s, t, sizeof(t));
-			len = (long)strlen(t);
-			n = wrap_text(t, len, cols - 1, br, DETAIL_ROWS);
-			if (line - 1 < n) {
-				a = br[line - 1];
-				b = line < n ? br[line] : len;
-				while (b > a && t[b - 1] == ' ')
-					b--;
-				text_pen = lit ? 1 : pen[P_DIM];
-				text_at(x0 + cw, y, t + a, b - a, cols - 1, (dl ? TX_INVERSE : 0) | TX_LTR);
-				text_pen = 1;
-			}
+			/* the details' line-th row, as layout() wrapped them */
+			const char *t = det[k];
+			long a = det_at[k][line - 1], b = det_at[k][line];
+			while (b > a && t[b - 1] == ' ')
+				b--;
+			text_pen = lit ? 1 : pen[P_DIM];
+			text_at(x0 + cw, y, t + a, b - a, cols - 1, (dl ? TX_INVERSE : 0) | TX_LTR);
+			text_pen = 1;
 		}
 		if (xr) {
 			short p[4];
