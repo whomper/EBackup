@@ -10,7 +10,10 @@ never backed up (so due at once), NATFEATS=1 for its console lines ("EBACKUPACC 
      backs the set up on its own, in its background slices; its files are in C:\\BACKUP\\DOCS\\LATEST, and
      EBACKUP.INF has the set's LAST= (the schedule counts from it, the program's too).
   2. Not again: an hour has not passed (two minutes more, no second backup).
-  3. Its window from the Desk menu ("  E-Backup"): the last backup and the next (shot), OK closes it.
+  3. Its window from the Desk menu ("  E-Backup"): the last backup and the next (shot); Back up now there starts
+     the backup and the window stays (the Now line and its bar, then the last backup again); OK closes it.
+     Open EBackup is never greyed (it says where the program isn't). Options > Write a log (LOG=1): the
+     accessory writes EBACKUP.LOG, its lines named EBACKACC: its start, the backups it made and the window.
   4. Booted again with EBACKUP.PRG started (Hatari's --auto) and the set due again: the program backs it up
      (it keeps the sets' times while it runs) and the accessory stands aside (twin.c); ^Q, and a minute on
      the accessory backs nothing up (it read the program's LAST= again).
@@ -24,6 +27,7 @@ A shot after each step in WORK/MACHINE/shots; no CRASH.LOG.
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 
@@ -53,7 +57,7 @@ def crashed(r):
 
 def world(r):
     r.put(os.path.join(ROOT, "binary", "ebackup.acc"))
-    r.write("EBACKUP.INF", "[OPTIONS]\nATARI=Rig\nNATFEATS=1\n"
+    r.write("EBACKUP.INF", "[OPTIONS]\nATARI=Rig\nNATFEATS=1\nLOG=1\n"
                            "[SET]\nNAME=Docs\nFOLDER=C:\\DOCS\nWHEN=every 1\nTO=C:\\BACKUP\n")
     docs = os.path.join(r.hd, "DOCS")
     os.makedirs(docs)
@@ -61,6 +65,21 @@ def world(r):
     for i in range(12):
         with open(os.path.join(docs, "F%02d.TXT" % i), "wb") as f:
             f.write(b"line %d\r\n" % i * (50 + 20 * i))
+
+
+def logtext(r):
+    for n in os.listdir(r.hd):
+        if n.lower() == "ebackup.log":
+            return open(os.path.join(r.hd, n), "rb").read().decode("latin-1")
+    return ""
+
+
+def button(r, dx, dy):
+    """a button of the window, a dialog centred on the screen (340 x 128 pixels), by its place in it"""
+    shot = r.shot("size")
+    w, h = [int(v) for v in subprocess.run(["identify", "-format", "%w %h", shot], capture_output=True,
+                                           text=True).stdout.split()[:2]]
+    return w // 2 + dx, h // 2 + dy
 
 
 def jobs(r):
@@ -134,7 +153,30 @@ def main():
         r.shot("3-window")
         opened = "EBACKUPACC opened" in r.console()
         check(opened, "its window from the Desk menu")
-        r.key("Return")
+        log = logtext(r)
+        check("EBACKACC -- the window opened" in log and "EBACKACC -- Backed up Docs: 12 files" in log and
+              "(accessory)" in log, "the log (LOG=1) has the accessory's start, its backup and the window")
+        # Back up now in the window: the backup begins and the window stays (a changed file makes it send)
+        with open(os.path.join(r.hd, "DOCS", "F05.TXT"), "ab") as f:
+            f.write(b"changed in the window\r\n")
+        x, y = button(r, -92, 49)
+        r.click(x, y)
+        end = time.time() + 120
+        while time.time() < end and "EBACKACC -- Backed up Docs: 1 file," not in logtext(r):
+            time.sleep(2)
+        time.sleep(2)
+        r.shot("3b-backed-up-in-the-window")
+        log = logtext(r)
+        check("window: Back up now: Docs" in log and "Backed up Docs: 1 file," in log,
+              "Back up now in the window backed the changed file up")
+        check("the window closed" not in log, "the window stayed open through the backup")
+        # Open EBackup: never greyed; the program's place isn't known here: the alert says so
+        x, y = button(r, 16, 49)
+        r.click(x, y)
+        time.sleep(4)
+        r.shot("3c-open-ebackup")
+        check("Open EBackup:" in logtext(r), "Open EBackup answered (its line in the log)")
+        r.key("Return")			# the alert's OK
         time.sleep(3)
         bad = crashed(r)
         check(not bad, "no crash (%s)" % (bad or "none"))

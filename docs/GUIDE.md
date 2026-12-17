@@ -156,10 +156,15 @@ Its window shows the last backup ("Last: Documents, today 13:37: 14
 files, 2.3 MB, all safe", or why it wasn't done), the next one, and the
 one running, with its bar:
 
-- **Back up now**: the set due next, at once, in the background.
+- **Back up now**: starts the backup of the set due next, at once. The
+  window stays open and shows it, "Now: Documents... 42%" with its bar,
+  and the last backup again when it ends. **OK** closes the window; a
+  backup running goes on.
 - **Stop**: stops the backup running; what was sent is kept.
-- **Open EBackup**: starts the program (under MagiC or MiNT, or from a
-  desktop that starts programs for others, such as Thing or Teradesk).
+- **Open EBackup**: always there. It brings the program to the front
+  when it runs, else it starts it (under MagiC or MiNT, or from a
+  desktop that starts programs for others, such as Thing or Teradesk);
+  where nothing can start it, or the program has moved, it says so.
 
 A backup at its time that couldn't be done says so once: as a
 notification where the system shows them, else when the window is next
@@ -235,7 +240,10 @@ the status line reads "Restoring Documents: BUDGET.XLS · 40% · 41 KB/s".
 font, small or large, or a fixed-width GDOS font where NVDI or SpeedoGDOS
 is installed. The menus, dialogs and buttons keep the system font.
 
-**Options > Write a log** writes `EBACKUP.LOG` next to the program, for
+**Options > Write a log** writes `EBACKUP.LOG` next to the program (the
+accessory writes the same file, its lines marked `EBACKACC`: when it
+starts, why it waits, which set is due, each backup's start and end,
+and what its window was asked), for
 finding out what went wrong. Each backup and restore ends with a line of
 its time and speed.
 

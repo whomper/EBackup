@@ -33,6 +33,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdarg.h>
 #include "ui.h"
 #include "tosflush.h"
 #include "tos.h"
@@ -83,10 +84,29 @@ static short handed;			/* the job running was the program's Back up now: its ale
 static short prg_ap = -1;		/* the program the job's EB_STATE goes to, -1 none */
 static unsigned long state_at;		/* its last EB_STATE */
 static short opened_once;		/* the user opened the window or asked: work may begin */
+static unsigned long job_t0;		/* when the job began, for the log */
 
 /* the last backup's words for the window, and a failure not yet shown */
 static char last_line[80], last_detail[80];
 static char told[160];			/* a failure, shown once at the next opening (or notified) */
+
+/* ---------------- the log (Options > Write a log) ---------------- */
+
+/* the lines of the log as the program writes them (EBACKUP.LOG, in the program's folder), the accessory's under its
+   own name, so that what it does and why can be read there (17 Dec 2026) */
+static short log_started, in_window;
+
+static void alog(const char *fmt, ...)
+{
+	char t[240];
+	va_list ap;
+	if (!conn_logfile[0])
+		return;
+	va_start(ap, fmt);
+	vsnprintf(t, sizeof(t), fmt, ap);
+	va_end(ap);
+	conn_log("EBACKACC", " -- ", t, (long)strlen(t));
+}
 
 #define FIRST_HEAP	(96L * 1024)
 #define TT_FIRST	(512L * 1024)
@@ -275,6 +295,38 @@ static int inf_changed(void)
 	return 1;
 }
 
+/* Options > Write a log as EBACKUP.INF has it (LOG=): EBACKUP.LOG, in the program's folder (its path is in the INF),
+   else next to the INF, the same file the program writes */
+static void log_setup(void)
+{
+	char dir[200], *e;
+	conn_log_size = pf_handle_size;
+	if (!opt.log) {
+		if (conn_logfile[0]) {
+			alog("the log is off");
+			conn_log_flush();
+			conn_logfile[0] = 0;
+		}
+		return;
+	}
+	str_copy(dir, opt.program[0] ? opt.program : inf, sizeof(dir));
+	e = strrchr(dir, '\\');
+	if (e)
+		*e = 0;
+	else
+		dir[0] = 0;
+	path_join(conn_logfile, sizeof(conn_logfile), dir, "ebackup.log");
+	if (!log_started) {
+		char v[48];
+		log_started = 1;
+		snprintf(v, sizeof(v), "E-Backup %s (%s)", app_version, is_acc ? "accessory" : "program");
+		conn_log_start(v);
+		alog("%s; %s; the sets in %s; %d set%s; Gateway %s:%u; EBackup at %s", par ? "the system multitasks" : "plain TOS",
+		     fs_keep_open ? "MiNT" : "no MiNT", inf, nsets, nsets == 1 ? "" : "s", opt.gate[0] ? opt.gate : "not set",
+		     opt.gateport, opt.program[0] ? opt.program : "unknown");
+	}
+}
+
 /* the sets read again when the file changed (the program wrote it); never while a job runs on one of them */
 static void settings(void)
 {
@@ -300,6 +352,8 @@ static void settings(void)
 	   single-tasking TOS they belong to whichever program runs, so each read opens and closes its file */
 	fs_keep_open = get_cookie(0x4D694E54L) != 0;	/* MiNT */
 	pf_flush = tos_flush;	/* EBACKUP.INF's rename on its disk at once, under EmuTOS too (futil's hook) */
+	log_setup();
+	alog("EBACKUP.INF read: %d set%s", nsets, nsets == 1 ? "" : "s");
 }
 
 /* its memory ran out: more next boot (the guidelines, 2.1), said once */
@@ -311,6 +365,7 @@ static void mem_short(void)
 		return;
 	mem_told = 1;
 	opt.accmemkb = (short)acc_mem_full_kb();
+	alog("the accessory's memory ran out: %d KB asked for at the next boot", opt.accmemkb);
 	store_save();
 	inf_changed();
 }
@@ -434,6 +489,7 @@ static int begin(short k)
 	if (!s->dest[0] && !opt.gate[0]) {
 		started[k] = 1;		/* nowhere to back it up: at its next time, not at once */
 		tried[k] = now_min();
+		alog("can't begin %s: no Gateway address is set", s->name);
 		return XE_GATE;
 	}
 	if (bk_begin(&job, base, port, opt.atari, s->name, &walk, opt.keep, opt.clearbit, 8192L)) {
@@ -441,6 +497,7 @@ static int begin(short k)
 		mem_short();
 		started[k] = 1;
 		tried[k] = now_min();
+		alog("can't begin %s: not enough memory for its list of files", s->name);
 		return XE_MEMORY;
 	}
 	job.read_step = fast ? 4096L : 2048L;
@@ -453,7 +510,9 @@ static int begin(short k)
 		snprintf(t, sizeof(t), "EBACKUPACC begins %s%s", s->name, handed ? " (asked by EBackup)" : "");
 		pf_debug(t);
 	}
+	alog("begins %s, to %s%s", s->name, set_where(s), handed ? " (asked by EBackup)" : in_window ? " (asked in the window)" : "");
 	state_at = 0;
+	job_t0 = pf_ms();
 	return 0;
 }
 
@@ -529,11 +588,16 @@ static int prg_message(const short *msg)
 		return 1;
 	prg_ap = msg[1];
 	if (msg[0] == EB_STOP) {
+		alog("EBackup asked to stop%s", busy_job ? "" : " (nothing is running)");
 		if (busy_job)
 			conn_stop = 1;
 		return 1;
 	}
 	opened_once = 1;
+	if (busy_job)
+		alog("EBackup asked for the set %d, but %s is running: its state sent", (int)msg[3], job_name);
+	else
+		alog("EBackup asked for the set %d", (int)msg[3]);
 	if (busy_job) {
 		state_at = 0;		/* busy with another: its EB_STATE at once, the program shows that one */
 		tell_running();
@@ -592,8 +656,8 @@ static void finished(int r)
 		snprintf(last_detail, sizeof(last_detail), "  %s", xe_words(job_set, job.error));
 		if (job.error == XE_MEMORY)
 			mem_short();
-		if (was_handed)
-			backup_alert(job_set, job.error, job.why);	/* asked for from EBackup: its alerts */
+		if (was_handed || (in_window && job.error != XE_STOPPED))
+			backup_alert(job_set, job.error, job.why);	/* asked for from EBackup or in the window: its alerts */
 		else if (job.error != XE_STOPPED) {
 			/* shown once: a notification where there is one (MiNT with XaAES or N.AES), else at the
 			   next opening (the design's) */
@@ -607,6 +671,22 @@ static void finished(int r)
 		snprintf(t, sizeof(t), "EBACKUPACC job %s r=%d error=%d sent=%ld bytes=%lu|%s %s", job_name, r, job.error,
 			 job.files_sent, job.bytes_sent, last_line, last_detail);
 		pf_debug(t);
+	}
+	if (conn_logfile[0]) {
+		/* the end as the program writes it: its words, how long and how fast; then where the time went */
+		char sp[16], t[200];
+		unsigned long ms = pf_ms() - job_t0;
+		speed_str(job.bytes_sent, ms, sp, sizeof(sp));
+		if (r == 0)
+			size_str(job.bytes_sent, sz, sizeof(sz)), snprintf(t, sizeof(t), "Backed up %s: %ld file%s, %s", job_name,
+				 job.files_sent, job.files_sent == 1 ? "" : "s", sz);
+		else if (job.error == XE_STOPPED)
+			snprintf(t, sizeof(t), "Backup of %s stopped; what was sent is kept", job_name);
+		else
+			snprintf(t, sizeof(t), "Backup of %s not done: %s%s%.60s", job_name, xe_words(job_set, job.error),
+				 job.why[0] ? ": " : "", job.why);
+		alog("%s in %lu:%02lu%s%s%s", t, ms / 60000UL, ms / 1000UL % 60, sp[0] ? " (" : "", sp, sp[0] ? ")" : "");
+		log_job_times("EBACKACC", &job);
 	}
 	if (job_set && job_set->dest[0])
 		tos_flush(job_set->dest);	/* the store's last renames on its disk (EmuTOS holds them: 12 Dec 2026) */
@@ -642,11 +722,6 @@ static short av_desktop(void)
 	return -1;
 }
 
-static int can_start(void)
-{
-	return opt.program[0] && (eb_parallel() || av_desktop() >= 0);
-}
-
 static void start_program(void)
 {
 	static char prg[160], tail[2];
@@ -654,6 +729,7 @@ static void start_program(void)
 	char *e;
 	str_copy(prg, opt.program, sizeof(prg));
 	if (!pf_exists(prg)) {
+		alog("Open EBackup: %s isn't there", prg[0] ? prg : "the program's place isn't known");
 		alert(1, "[1][EBACKUP.PRG isn't where it|was. Start it once from|where it is now.][ OK ]");
 		return;
 	}
@@ -674,23 +750,233 @@ static void start_program(void)
 		m[6] = (short)(unsigned long)tail;
 		m[7] = 0;
 		appl_write(desk, 16, m);
+		alog("Open EBackup: %s asked of the desktop (AV_STARTPROG)", prg);
 	} else if (!shel_write(1, 1, 1, prg, tail)) {
+		alog("Open EBackup: %s: shel_write refused it", prg);
 		alert(1, "[1][Couldn't start EBackup.][ OK ]");
 		return;
-	}
+	} else
+		alog("Open EBackup: %s started with shel_write", prg);
 	pf_debug("EBACKUPACC starts EBackup");
 }
 
-#define AW 42			/* the window's width, characters */
+/* Open EBackup, always there: the program's window brought to the front where it runs already, else the program
+   started (the user asked for it never to be greyed, 17 Dec 2026) */
+static void open_ebackup(void)
+{
+	if (twin_prg() >= 0 && twin_pass("")) {
+		alog("Open EBackup: EBACKUP.PRG is running: its window to the front");
+		return;
+	}
+	start_program();
+}
 
-/* the design's window: the last backup and the next, the one busy_job with its share, and its buttons */
-static void opened(void)
+#define AW 42			/* the window's width, characters */
+#define NOWW (AW - 4)		/* the Now line and its bar: as wide as the window's text */
+
+/* the window as the loop keeps it: its objects, and the share shown now */
+static struct {
+	OBJECT *t;
+	short line, bg, bar;		/* the Now line, the bar's ground and its filled part (-1: none while nothing runs) */
+	short pc, w;			/* the share and the bar's width shown */
+	unsigned long at;		/* when they were looked at last */
+} wn;
+static char l_now[NOWW + 2];
+
+/* "Now: Docs... 42%", filled to the window's width: the text is changed in place, so the object keeps its size */
+static void now_text(int pc)
+{
+	char nm[28];
+	short n;
+	str_copy(nm, job_name, 25);
+	n = (short)snprintf(l_now, sizeof(l_now), "Now: %s... %d%%", nm, pc > 100 ? 100 : pc);
+	while (n < NOWW)
+		l_now[n++] = ' ';
+	l_now[NOWW] = 0;
+}
+
+static int job_share(void)
+{
+	long all = (long)job.scan.send_bytes, done = (long)(job.bytes_sent + job.bytes_safe);
+	return job.state < XS_SEND || all <= 0 ? 0 : (int)(done / (all / 100 + 1));
+}
+
+/* what a running backup has done, to the window: the Now line and the bar, drawn where they changed */
+static void window_progress(void)
+{
+	int pc = job_share();
+	short w;
+	if (wn.line < 0)
+		return;
+	if (pc > 100)
+		pc = 100;
+	if (pc == wn.pc && pf_ms() - wn.at < 1000)
+		return;
+	wn.at = pf_ms();
+	if (pc != wn.pc) {
+		wn.pc = (short)pc;
+		now_text(pc);
+		dlg_draw_range(wn.t, wn.line, wn.line, (short)(wn.line + 1), 1, 0);
+	}
+	w = (short)(job.state < XS_SEND || job.scan.send_bytes <= 0 ? 0 : (long)NOWW * pc / 100);
+	if (w != wn.w) {
+		wn.w = w;
+		if (w > 0) {
+			wn.t[wn.bar].ob_width = (short)(w * cw);
+			wn.t[wn.bar].ob_flags &= ~HIDETREE;
+		}
+		dlg_draw_range(wn.t, wn.bg, wn.bg, (short)(wn.bar + 1), 1, 0);
+	}
+}
+
+#define WR_CLOSE   0
+#define WR_REBUILD 1		/* a backup began or ended: the window is laid out again */
+#define WR_OPEN    2		/* Open EBackup */
+
+/* one showing of the design's window: the last backup and the next, the one running with its bar, and its buttons.
+   It stays while a backup runs (the user asked for it, 17 Dec 2026): the work goes on in its own loop, a step between
+   looks at the mouse and keys, and the window is laid out again when a backup begins or ends */
+static int window_once(void)
 {
 	DLGB b;
 	OBJECT *t;
-	static char l_next[80], l_now[80], l_last[80], l_detail[80];
-	short o_now, o_stop, o_open, o_ok, o_bar = -1, r, k;
+	static char l_next[80], l_last[80], l_detail[80];
+	short o_now, o_stop, o_open, o_ok, o_bar = -1, o_bg = -1, o_line = -1, k, x, y, w, h, next = 0, res = WR_CLOSE;
 	long when;
+	str_copy(l_last, last_line[0] ? last_line : "Last: none since the Atari started", sizeof(l_last));
+	str_copy(l_detail, last_detail, sizeof(l_detail));
+	k = next_set(&when);
+	if (k >= 0) {
+		char wd[24];
+		when_words(when, wd, sizeof(wd));
+		snprintf(l_next, sizeof(l_next), "Next: %s, %s", sets[k]->name, wd);
+	} else
+		str_copy(l_next, "Next: none: every set is by hand", sizeof(l_next));
+	if (!db_alloc(&b, 16, 4, 0, 0, 0))
+		return WR_CLOSE;
+	{
+		/* the Now line and its bar only while a backup runs: the buttons under the last line shown */
+		short by = busy_job ? 9 : 6;
+		db_begin(&b, AW, (short)(by + 2));
+		db_band(&b, AW, " E-Backup");
+		db_text(&b, 2, 2, l_last);
+		db_text(&b, 2, 3, l_detail);
+		db_text(&b, 2, 4, l_next);
+		if (busy_job) {
+			short bw = (short)(job.state < XS_SEND || job.scan.send_bytes <= 0 ? 0 : (long)NOWW * job_share() / 100);
+			if (bw > NOWW)
+				bw = NOWW;
+			now_text(job_share());
+			o_line = db_text(&b, 2, 6, l_now);
+			o_bg = db_add(&b, G_BOX, 0, 0, 0x00011100L, 2, 7, NOWW, 1);
+			o_bar = db_add(&b, G_BOX, 0, 0, 0x00011171L, 2, 7, bw > 0 ? bw : 1, 1);
+			wn.w = bw;
+			if (bw <= 0)
+				b.tree[o_bar].ob_flags |= HIDETREE;
+		}
+		o_now = db_button(&b, 2, by, 13, "Back up now", SELECTABLE | EXIT);
+		o_stop = db_button(&b, 16, by, 6, "Stop", SELECTABLE | EXIT);
+		o_open = db_button(&b, 23, by, 12, "Open EBackup", SELECTABLE | EXIT);
+		o_ok = db_button(&b, AW - 6, by, 4, "OK", SELECTABLE | EXIT | DEFAULT);
+	}
+	db_end(&b);
+	t = b.tree;
+	if (busy_job)
+		t[o_now].ob_state |= DISABLED;
+	else
+		t[o_stop].ob_state |= DISABLED;
+	wn.t = t;
+	wn.line = o_line;
+	wn.bg = o_bg;
+	wn.bar = o_bar;
+	wn.pc = (short)(busy_job ? (job_share() > 100 ? 100 : job_share()) : -1);
+	wn.at = pf_ms();
+	dlg_name("E-Backup");
+	dlg_open(t, &x, &y, &w, &h);
+	in_window = 1;
+	for (;;) {
+		AEVENT e;
+		short m[8], which, cont = 1, kr;
+		/* a running backup goes on between the looks at the mouse and keys (none on plain TOS while EBackup runs:
+		   the program has it); none running, the window waits for the user */
+		int work = busy_job && (par || twin_prg() < 0);
+		which = dlg_evnt(MU_KEYBD | MU_BUTTON | (work ? MU_TIMER : 0), DLG_CLICKS, 1, 1, 0, m, &e);
+		if (which & MU_KEYBD) {
+			if (dlg_cancel_key(e.kreturn, 0)) {
+				next = o_ok;	/* Esc and Undo: as OK */
+				break;
+			}
+			cont = form_keybd(t, 0, 0, e.kreturn, &next, &kr);
+			if (!cont)
+				break;
+		}
+		if (which & MU_BUTTON) {
+			next = dlg_find(t, e.mx, e.my);
+			if (next < 0) {
+				Bconout(2, 7);	/* outside the box: the bell, as form_do */
+				continue;
+			}
+			cont = form_button(t, next, e.breturn, &next);
+#ifdef DLG_CLICK
+			if (!cont)
+				dlg_touch(t, &next, e.mx, e.my);
+#endif
+			if (!cont)
+				break;
+		}
+		if (work && !(which & (MU_KEYBD | MU_BUTTON))) {
+			if (!step()) {
+				res = WR_REBUILD;	/* it ended: the Now line and its bar go, the buttons as they were */
+				next = 0;
+				break;
+			}
+			window_progress();
+		}
+	}
+	in_window = 0;
+	if (next > 0 && res != WR_REBUILD) {
+		next &= 0x7fff;
+		t[next].ob_state &= ~SELECTED;
+		if (next == o_stop) {
+			if (busy_job) {
+				alog("window: Stop");
+				conn_stop = 1;		/* the backup ends in the next steps: this window stays */
+			}
+			res = WR_REBUILD;
+		} else if (next == o_now && !busy_job) {
+			/* the set due next, or the first set: now, with the window open */
+			short set = k >= 0 ? k : 0;
+			opened_once = 1;
+			bg_opened();
+			alog("window: Back up now: %s", sets[set]->name);
+			if (!par && twin_prg() >= 0) {
+				/* plain TOS with EBackup running: the program has the machine; this one waits for it */
+				asked = set;
+				alog("EBACKUP.PRG is running: the backup waits for it");
+				res = WR_CLOSE;
+			} else {
+				int e2;
+				in_window = 1;
+				e2 = begin(set);
+				in_window = 0;
+				if (e2)
+					backup_alert(sets[set], e2, "");
+				res = WR_REBUILD;
+			}
+		} else if (next == o_open) {
+			res = WR_OPEN;
+		}
+	}
+	dlg_close();
+	db_free(&b);
+	wn.t = 0;
+	return res;
+}
+
+/* the window: shown again when a backup began or ended, until OK; Open EBackup after it is closed */
+static void opened(void)
+{
+	int r;
 	pf_debug("EBACKUPACC opened");
 	opened_once = 1;
 	bg_opened();
@@ -701,71 +987,16 @@ static void opened(void)
 	}
 	if (!nsets) {
 		alert(1, "[1][E-Backup has no sets yet:|make one in EBackup.][ OK ]");
+		alog("the window opened: no sets yet");
 		return;
 	}
-	str_copy(l_last, last_line[0] ? last_line : "Last: none since the Atari started", sizeof(l_last));
-	str_copy(l_detail, last_detail, sizeof(l_detail));
-	k = next_set(&when);
-	if (k >= 0) {
-		char w[24];
-		when_words(when, w, sizeof(w));
-		snprintf(l_next, sizeof(l_next), "Next: %s, %s", sets[k]->name, w);
-	} else
-		str_copy(l_next, "Next: none: every set is by hand", sizeof(l_next));
-	if (busy_job) {
-		long all = (long)job.scan.send_bytes, done = (long)(job.bytes_sent + job.bytes_safe);
-		int pc = job.state < XS_SEND || all <= 0 ? 0 : (int)(done / (all / 100 + 1));
-		snprintf(l_now, sizeof(l_now), "Now: %s... %d%%", job_name, pc > 100 ? 100 : pc);
-	} else
-		l_now[0] = 0;
-	if (!db_alloc(&b, 16, 4, 0, 0, 0))
-		return;
-	{
-		/* the Now line and its bar only while a backup runs: the buttons under the last line shown */
-		short by = busy_job ? 9 : 6;
-		db_begin(&b, AW, (short)(by + 2));
-		db_band(&b, AW, " E-Backup");
-		db_text(&b, 2, 2, l_last);
-		db_text(&b, 2, 3, l_detail);
-		db_text(&b, 2, 4, l_next);
-		if (busy_job) {
-			long all = (long)job.scan.send_bytes, done = (long)(job.bytes_sent + job.bytes_safe);
-			short w = (short)(job.state < XS_SEND || all <= 0 ? 0 : (done / (all / (AW - 4) + 1)));
-			db_text(&b, 2, 6, l_now);
-			db_add(&b, G_BOX, 0, 0, 0x00011100L, 2, 7, AW - 4, 1);
-			if (w > AW - 4)
-				w = AW - 4;
-			if (w > 0)
-				o_bar = db_add(&b, G_BOX, 0, 0, 0x00011171L, 2, 7, w, 1);
-		}
-		o_now = db_button(&b, 2, by, 13, "Back up now", SELECTABLE | EXIT);
-		o_stop = db_button(&b, 16, by, 6, "Stop", SELECTABLE | EXIT);
-		o_open = db_button(&b, 23, by, 12, "Open EBackup", SELECTABLE | EXIT);
-		o_ok = db_button(&b, AW - 6, by, 4, "OK", SELECTABLE | EXIT | DEFAULT);
-	}
-	db_end(&b);
-	t = b.tree;
-	(void)o_bar;
-	if (busy_job)
-		t[o_now].ob_state |= DISABLED;
-	else
-		t[o_stop].ob_state |= DISABLED;
-	if (!can_start())
-		t[o_open].ob_state |= DISABLED;
-	dlg_name("E-Backup");
-	r = dlg_modal(t, -1, o_ok);
-	db_free(&b);
-	if (r == o_stop && busy_job) {
-		conn_stop = 1;
-		while (step())
-			;
-	} else if (r == o_now && !busy_job) {
-		/* the set due next, or the first set: now, in the background */
-		asked = k >= 0 ? k : 0;
-		opened_once = 1;
-		bg_opened();
-	} else if (r == o_open)
-		start_program();
+	alog("the window opened%s", busy_job ? " (a backup is running)" : "");
+	do
+		r = window_once();
+	while (r == WR_REBUILD);
+	alog("the window closed%s", r == WR_OPEN ? ": Open EBackup" : "");
+	if (r == WR_OPEN)
+		open_ebackup();
 }
 
 /* ---------------- start ---------------- */
@@ -875,29 +1106,55 @@ int app_main(void)
 			const char *va;
 			switch (msg[0]) {
 			case AC_OPEN:
-				if (msg[4] == menu_id)
+				if (msg[4] == menu_id) {
+					alog("AC_OPEN: the Desk menu");
 					opened();
+				}
 				break;
 			case AC_CLOSE:
+				alog("AC_CLOSE: the program in front changed");
 				twin_reset();
 				break;
 			default:
-				if (av_message(msg, &va) == AV_START)
+				if (av_message(msg, &va) == AV_START) {
+					alog("VA_START: the window asked for");
 					opened();
+				}
 				break;
 			}
 		}
 		/* on plain TOS EBackup backs up while it runs; once it has ended, its sets and their LAST= are read
 		   again. Where the system multitasks the two run alongside: the program hands its backups here */
 		prg = !par && twin_prg() >= 0;
-		if (prg)
+		if (prg) {
+			if (!prg_ran)
+				alog("EBACKUP.PRG is running (plain TOS): the accessory stands aside");
 			prg_ran = 1;
-		else if (prg_ran) {
+		} else if (prg_ran) {
 			prg_ran = 0;
 			reread = 1;
+			alog("EBACKUP.PRG has ended: EBACKUP.INF is read again");
 		}
 		tell_running();
-		if (prg || !may_work())
+		if (prg)
+			continue;
+		{
+			/* why work waits, said when it changes (and not more than once in 10 s) */
+			static short was = -1;
+			static unsigned long was_at;
+			short may = (short)may_work();
+			if (pending && may != was && pf_ms() - was_at >= 10000UL) {
+				was = may;
+				was_at = pf_ms();
+				if (may)
+					alog("work may begin");
+				else
+					alog("work waits: %s", par ? "the quiet minute after the start" :
+					     "the quiet minute after the start, or the mouse and keys are in use");
+			} else if (!pending)
+				was = -1;
+		}
+		if (!may_work())
 			continue;
 		bg_begin();
 		if (reread) {
@@ -909,6 +1166,7 @@ int app_main(void)
 			short k = due_set();
 			if (k < 0)
 				continue;
+			alog("%s is due", sets[k]->name);
 			begin(k);
 			continue;		/* the start a turn of its own */
 		}
