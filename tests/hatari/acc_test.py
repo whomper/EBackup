@@ -171,7 +171,7 @@ def main():
               "Back up now in the window backed the changed file up")
         check("the window closed" not in log, "the window stayed open through the backup")
         # Open EBackup: never greyed; the program's place isn't known here: the alert says so
-        x, y = button(r, 16, 49)
+        x, y = button(r, 72, 49)
         r.click(x, y)
         time.sleep(4)
         r.shot("3c-open-ebackup")
