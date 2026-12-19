@@ -174,6 +174,14 @@ $(OBJDIR)/prof/ebackup.elf: $(PROFOBJS) $(OBJDIR)/version.o common/atari/link.ld
 $(OBJDIR)/prof/EBACKUP.PRG: $(OBJDIR)/prof/ebackup.elf common/tools/elf2tos.py
 	PRGFLAGS=7 python3 common/tools/elf2tos.py $< $@
 
+# make OBJDIR=build/acc APPCF= build/acc/prof/EBACKUP.ACC: the accessory in the speed rig's build (tests/hatari/accspeed.py),
+# gem.c alone built with AES_PROFILE as the program's
+ACCPROFOBJS := $(patsubst $(ACCDIR)/gem.o,$(ACCDIR)/prof/gem.o,$(addprefix $(ACCDIR)/,$(addsuffix .o,$(ACCOBJ))))
+$(ACCDIR)/prof/ebackacc.elf: $(ACCDIR)/crt0acc.o $(ACCPROFOBJS) $(ACCDIR)/version.o common/atari/link.ld
+	$(CC) $(LDFLAGS) -o $@ $(ACCDIR)/crt0acc.o $(ACCPROFOBJS) $(ACCDIR)/version.o -lgcc
+$(ACCDIR)/prof/EBACKUP.ACC: $(ACCDIR)/prof/ebackacc.elf common/tools/elf2tos.py
+	PRGFLAGS=7 python3 common/tools/elf2tos.py $< $@
+
 # make build/nokeep/EBACKUP.PRG: the profiled build reading as the accessory does on a single-tasking TOS, each
 # read opening its file and seeking (fs_keep_open left 0): tests/hatari/bigfile_test.py times that way of reading
 NKOBJS := $(patsubst $(OBJDIR)/main.o,$(OBJDIR)/nokeep/main.o,$(PROFOBJS))

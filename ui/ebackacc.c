@@ -841,7 +841,7 @@ static int window_once(void)
 	DLGB b;
 	OBJECT *t;
 	static char l_next[80], l_last[80], l_detail[80];
-	short o_now, o_stop, o_open, o_ok, o_bar = -1, o_bg = -1, o_line = -1, k, x, y, w, h, next = 0, res = WR_CLOSE;
+	short o_now, o_stop, o_open, o_ok, o_bar = -1, o_bg = -1, o_line = -1, k, x, y, w, h, next = 0, res = WR_CLOSE, drawn = 0;
 	long when;
 	str_copy(l_last, last_line[0] ? last_line : "Last: none since the Atari started", sizeof(l_last));
 	str_copy(l_detail, last_detail, sizeof(l_detail));
@@ -924,13 +924,18 @@ static int window_once(void)
 			if (!cont)
 				break;
 		}
-		if (work && !(which & (MU_KEYBD | MU_BUTTON))) {
+		if (work && !(which & (MU_KEYBD | MU_BUTTON)) && drawn) {
+			/* the Now line and the bar: a turn of their own, so a step and a drawing don't add up */
+			window_progress();
+			drawn = 0;
+		} else if (work && !(which & (MU_KEYBD | MU_BUTTON))) {
 			if (!step()) {
 				res = WR_REBUILD;	/* it ended: the Now line and its bar go, the buttons as they were */
 				next = 0;
+				evnt_timer_(1);		/* the window closes in the turn after the last step's */
 				break;
 			}
-			window_progress();
+			drawn = 1;
 		}
 	}
 	in_window = 0;
@@ -991,9 +996,14 @@ static void opened(void)
 		return;
 	}
 	alog("the window opened%s", busy_job ? " (a backup is running)" : "");
-	do
+	for (;;) {
 		r = window_once();
-	while (r == WR_REBUILD);
+		if (r != WR_REBUILD)
+			break;
+		/* the window closed in this turn, laid out and drawn again in the next: neither stretch is long
+		   (the guidelines' Speed: a key, then a background slice) */
+		evnt_timer_(1);
+	}
 	alog("the window closed%s", r == WR_OPEN ? ": Open EBackup" : "");
 	if (r == WR_OPEN)
 		open_ebackup();
