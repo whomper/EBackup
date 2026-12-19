@@ -38,8 +38,9 @@ file is found next to the program, or in ST-Guide's or HypView's folder.
 For backups at their times, copy `EBACKUP.ACC` into the root of the
 drive your Atari starts from (or MagiC's or XaAES's folder of
 accessories) and start the Atari again: see
-[The accessory](#the-accessory). Start `EBACKUP.PRG` once afterwards,
-so the accessory learns where it is. On a 1 MB ST leave the accessory
+[The accessory](#the-accessory). The first time you open **E-Backup**
+it asks where EBackup's folder is (see below); starting `EBACKUP.PRG`
+once also tells it. On a 1 MB ST leave the accessory
 out: there EBackup backs up while it is open.
 
 EBackup keeps its settings in `EBACKUP.INF` in the root of the drive
@@ -165,6 +166,17 @@ one running, with its bar:
   when it runs, else it starts it (under MagiC or MiNT, or from a
   desktop that starts programs for others, such as Thing or Teradesk);
   where nothing can start it, or the program has moved, it says so.
+
+When E-Backup doesn't know EBackup's folder (its first opening, or
+the folder written in `EBACKUP.INF` is gone) it asks: **"Where is
+EBackup's folder, with EBACKUP.PRG and its log? Or use C:\EBACKUP?"**
+(or **"EBackup's folder is not at ... Show me where it is, or use
+C:\EBACKUP?"**). **Locate...** opens the file selector, "EBackup's
+folder: pick any file in it"; **Use C:** takes `EBACKUP` on the drive
+your Atari starts from and makes it; **Cancel** opens no window and
+saves nothing. The folder is kept as `FOLDER=` in `EBACKUP.INF`
+(EBackup writes it too when it starts) and holds the log, the same file
+for both.
 
 A backup at its time that couldn't be done says so once: as a
 notification where the system shows them, else when the window is next
@@ -311,6 +323,9 @@ compared file gives its menu.
 - **"A file came back different from the one backed up: it was not
   written."**: a restored file didn't match its backup's check; the
   file on the Atari is left as it was. Try again, or another version.
+- **"Where is EBackup's folder...?"** or **"EBackup's folder is not
+  at ..."**: E-Backup doesn't know where EBackup is; see
+  [The accessory](#the-accessory).
 - **"E-Backup has no sets yet: make one in EBackup."**: the accessory
   has nothing to back up; make a set in EBackup.
 - **"EBACKUP.PRG isn't where it was."**: the program was moved; start

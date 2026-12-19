@@ -46,7 +46,7 @@ def main():
     try:
         r.put(acc, "")
         os.rename(os.path.join(r.hd, os.path.basename(acc)), os.path.join(r.hd, "EBACKUP.ACC"))
-        r.write("EBACKUP.INF", "[OPTIONS]\nATARI=Rig\nNATFEATS=1\n"
+        r.write("EBACKUP.INF", "[OPTIONS]\nATARI=Rig\nNATFEATS=1\nFOLDER=C:\\\n"
                                "[SET]\nNAME=Docs\nFOLDER=C:\\DOCS\nWHEN=every 1\nTO=C:\\BACKUP\n")
         docs = os.path.join(r.hd, "DOCS")
         os.makedirs(docs)

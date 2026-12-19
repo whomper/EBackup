@@ -155,6 +155,8 @@ static void set_opt(const char *k, const char *v)
 	}
 	else if (!strcmp(k, "program"))
 		str_copy(opt.program, v, sizeof(opt.program));
+	else if (!strcmp(k, "folder"))
+		str_copy(opt.folder, v, sizeof(opt.folder));
 	else if (!strcmp(k, "accmemkb"))
 		opt.accmemkb = inum(v, 0, 16000, 0);
 	else if (!strcmp(k, "accheapkb"))
@@ -307,6 +309,9 @@ static void build_options(SBUF *b)
 			"NATFEATS", "%d",
 			opt.natfeats);
 	put_str(b, "EBACKUP.PRG, where the accessory's Open EBackup finds it (written by EBackup)", "PROGRAM", opt.program);
+	if (opt.folder[0])
+		put_str(b, "EBackup's folder: the program and its log (written by EBackup, or chosen in E-Backup's first ask)",
+			"FOLDER", opt.folder);
 	if (opt.accmemkb)
 		put_fmt(b, "the accessory's memory, KB, as it last measured it (delete the line to start again)", "ACCMEMKB",
 			"%d", opt.accmemkb);
@@ -387,6 +392,7 @@ static void settings_sum(unsigned long *sum, long *len)
 	SUM(opt.gateport);
 	SUM(opt.log);
 	sum_str(opt.program);
+	sum_str(opt.folder);
 	SUM(opt.accmemkb);
 	SUM(opt.accheapkb);
 	SUM(opt.natfeats);

@@ -309,12 +309,16 @@ static void log_setup(void)
 		}
 		return;
 	}
-	str_copy(dir, opt.program[0] ? opt.program : inf, sizeof(dir));
-	e = strrchr(dir, '\\');
-	if (e)
-		*e = 0;
-	else
-		dir[0] = 0;
+	if (opt.folder[0])
+		str_copy(dir, opt.folder, sizeof(dir));	/* EBackup's folder (FOLDER=), the program's: one log for both */
+	else {
+		str_copy(dir, opt.program[0] ? opt.program : inf, sizeof(dir));
+		e = strrchr(dir, '\\');
+		if (e)
+			*e = 0;
+		else
+			dir[0] = 0;
+	}
 	path_join(conn_logfile, sizeof(conn_logfile), dir, "ebackup.log");
 	if (!log_started) {
 		char v[48];
@@ -727,7 +731,12 @@ static void start_program(void)
 	static char prg[160], tail[2];
 	short desk = eb_parallel() ? -1 : av_desktop();
 	char *e;
-	str_copy(prg, opt.program, sizeof(prg));
+	if (opt.program[0])
+		str_copy(prg, opt.program, sizeof(prg));
+	else if (opt.folder[0])
+		path_join(prg, sizeof(prg), opt.folder, "EBACKUP.PRG");
+	else
+		prg[0] = 0;
 	if (!pf_exists(prg)) {
 		alog("Open EBackup: %s isn't there", prg[0] ? prg : "the program's place isn't known");
 		alert(1, "[1][EBACKUP.PRG isn't where it|was. Start it once from|where it is now.][ OK ]");
@@ -978,14 +987,75 @@ static int window_once(void)
 	return res;
 }
 
+/* EBackup's folder is there: FOLDER= in EBACKUP.INF names a folder that exists (a bare drive's root always does) */
+static int folder_there(const char *p)
+{
+	FSENT e;
+	if (!p[0])
+		return 0;
+	if (p[1] == ':' && p[2] == '\\' && !p[3])
+		return 1;
+	return fs_stat(p, &e) >= 0;
+}
+
+/* No folder known, or the one in the INF gone: ask where it is (guidelines 6.1, as ECal's and EContact's
+   locate_folder; the words decided 19 Dec 2026). The accessory never guesses and writes nothing before the
+   answer. 1: the folder is known and saved; 0: Cancel, no window opens */
+static int locate_folder(void)
+{
+	char use[8 + 8], path[200], name[20], *e;
+	short b, button = 0, drv = (short)('A' + boot_drive());
+	snprintf(use, sizeof(use), "%c:\\EBACKUP", drv);
+	if (!opt.folder[0])
+		b = alert(1, "[2][Where is EBackup's folder,|with EBACKUP.PRG and its log?|Or use %s?][Locate...|Use %c:|Cancel]", use,
+			  drv);
+	else
+		b = alert(1, "[2][EBackup's folder is not at|%s.|Show me where it is, or use|%s?][Locate...|Use %c:|Cancel]",
+			  opt.folder, use, drv);
+	if (b == 3) {
+		alog("EBackup's folder asked for: Cancel");
+		return 0;
+	}
+	if (b == 2) {
+		str_copy(path, use, sizeof(path));
+		if (!folder_there(path))
+			fs_mkdir(path);		/* the answer was to use it: it is made, so the log has a place */
+	} else {
+		snprintf(path, sizeof(path), "%c:\\*.*", drv);
+		name[0] = 0;
+		fsel_exinput(path, name, &button, "EBackup's folder: pick any file in it");
+		if (!button || !name[0]) {
+			alog("EBackup's folder asked for: Locate...: no file chosen");
+			return 0;
+		}
+		e = strrchr(path, '\\');
+		if (e)
+			*e = 0;
+		if (path[1] == ':' && !path[2]) {	/* a bare root keeps its backslash */
+			path[2] = '\\';
+			path[3] = 0;
+		}
+	}
+	str_copy(opt.folder, path, sizeof(opt.folder));
+	store_save();
+	inf_changed();
+	log_setup();
+	alog("EBackup's folder: %s (%s)", opt.folder, b == 2 ? "the default" : "chosen");
+	return 1;
+}
+
 /* the window: shown again when a backup began or ended, until OK; Open EBackup after it is closed */
 static void opened(void)
 {
 	int r;
-	pf_debug("EBACKUPACC opened");
 	opened_once = 1;
 	bg_opened();
 	settings();
+	if (!folder_there(opt.folder) && !locate_folder()) {
+		alog("the window isn't opened: EBackup's folder isn't known");
+		return;
+	}
+	pf_debug("EBACKUPACC opened");
 	if (told[0]) {
 		alert(1, "[3][%s][ OK ]", told);
 		told[0] = 0;

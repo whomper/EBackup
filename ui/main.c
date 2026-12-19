@@ -612,8 +612,9 @@ int app_main(void)
 		/* where the accessory's Open EBackup finds the program (phase 2) */
 		char me[160];
 		path_join(me, sizeof(me), prog_dir, "EBACKUP.PRG");
-		if (strcmp(opt.program, me)) {
+		if (strcmp(opt.program, me) || strcmp(opt.folder, prog_dir)) {
 			str_copy(opt.program, me, sizeof(opt.program));
+			str_copy(opt.folder, prog_dir, sizeof(opt.folder));
 			store_save();
 		}
 	}

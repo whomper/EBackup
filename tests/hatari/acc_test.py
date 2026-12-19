@@ -57,7 +57,7 @@ def crashed(r):
 
 def world(r):
     r.put(os.path.join(ROOT, "binary", "ebackup.acc"))
-    r.write("EBACKUP.INF", "[OPTIONS]\nATARI=Rig\nNATFEATS=1\nLOG=1\n"
+    r.write("EBACKUP.INF", "[OPTIONS]\nATARI=Rig\nNATFEATS=1\nLOG=1\nFOLDER=C:\\\n"
                            "[SET]\nNAME=Docs\nFOLDER=C:\\DOCS\nWHEN=every 1\nTO=C:\\BACKUP\n")
     docs = os.path.join(r.hd, "DOCS")
     os.makedirs(docs)
@@ -113,6 +113,55 @@ def second_boot(work, machine, nvdi, first):
               % (r.describe(), got[0] if got else "none"))
         bad = crashed(r)
         check(not bad, "second boot: no crash (%s)" % (bad or "none"))
+    finally:
+        r.stop()
+        r.m.stop()
+
+
+def ask_test(work, machine, nvdi):
+    """no FOLDER= in EBACKUP.INF (a first start, or an install before it): the first opening asks where EBackup's
+    folder is (guidelines 6.1); Cancel opens no window and saves nothing, Use C: saves FOLDER=C:\\EBACKUP, makes
+    it and opens the window, the log going there"""
+    r = speed.Rig(os.path.join(work, machine.replace(":", "-") + "-ask"), machine, nvdi=nvdi, display=":94")
+    try:
+        r.put(os.path.join(ROOT, "binary", "ebackup.acc"))
+        r.write("EBACKUP.INF", "[OPTIONS]\nATARI=Rig\nNATFEATS=1\nLOG=1\n"
+                               "[SET]\nNAME=Docs\nFOLDER=C:\\DOCS\nWHEN=hand\nTO=C:\\BACKUP\n")
+        os.makedirs(os.path.join(r.hd, "DOCS"))
+        os.makedirs(os.path.join(r.hd, "BACKUP"))
+        with open(os.path.join(r.hd, "DOCS", "A.TXT"), "wb") as f:
+            f.write(b"a\r\n")
+        r.start(boot=180)
+        time.sleep(15)
+        r.menu(20, 60)
+        time.sleep(5)
+        r.shot("6-ask")
+        x, y = button(r, 95, 41)
+        r.click(x, y)				# Cancel
+        time.sleep(4)
+        r.shot("6b-cancelled")
+        name = [n for n in os.listdir(r.hd) if n.upper() == "EBACKUP.INF"]
+        inf = open(os.path.join(r.hd, name[0]), "rb").read().decode("latin-1") if name else ""
+        check("FOLDER=" not in inf.split("[SET]")[0], "ask: Cancel saved no folder")
+        check("EBACKUPACC opened" not in r.console(), "ask: Cancel opened no window")
+        check("asked for: Cancel" in logtext(r), "ask: Cancel is in the log")
+        r.menu(20, 60)
+        time.sleep(5)
+        x, y = button(r, 0, 41)
+        r.click(x, y)				# Use C:
+        time.sleep(6)
+        r.shot("6c-used")
+        inf = open(os.path.join(r.hd, [n for n in os.listdir(r.hd) if n.upper() == "EBACKUP.INF"][0]),
+                   "rb").read().decode("latin-1")
+        check("FOLDER=C:\\EBACKUP" in inf, "ask: Use C: saved FOLDER=C:\\EBACKUP")
+        check(os.path.isdir(os.path.join(r.hd, "EBACKUP")), "ask: Use C: made the folder")
+        check("EBACKUPACC opened" in r.console(), "ask: Use C: opened the window")
+        r.key("Return")				# the window's OK
+        time.sleep(3)
+        have = [n for n in os.listdir(os.path.join(r.hd, "EBACKUP")) if n.lower() == "ebackup.log"]
+        check(bool(have), "ask: the log is in EBackup's folder (%s)" % have)
+        bad = crashed(r)
+        check(not bad, "ask: no crash (%s)" % (bad or "none"))
     finally:
         r.stop()
         r.m.stop()
@@ -184,6 +233,7 @@ def main():
         r.stop()
         r.m.stop()
     second_boot(work, machine, nvdi, r.hd)
+    ask_test(work, machine, nvdi)
     # the program running: it keeps the times, the accessory stands aside
     r = speed.Rig(os.path.join(work, machine.replace(":", "-") + "-prg"), machine, nvdi=nvdi, display=":94")
     try:
