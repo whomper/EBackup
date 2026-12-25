@@ -23,7 +23,7 @@ home, with no floppies and no second hard disk, and any day's copy of a file com
 - **Looks and works like the rest of AERA:** the family's window, keys and menus, a progress bar with the time
   left, and the guide on the Help key.
 
-![EBackup on a Falcon in 640x480 with 256 colours: the backup sets on the left, a set compared with its last backup on the right, its files marked Same, Changed or Deleted with their sizes, dates and versions](docs/compare.png)
+![EBackup on a Falcon in 640x480 with 256 colors: the backup sets on the left, a set compared with its last backup on the right, its files marked Same, Changed or Deleted with their sizes, dates and versions](docs/compare.png)
 
 ![Restore on one file: its three versions, a minute apart and each of its own size, the newest the file on the Atari now, to its place or to a folder](docs/restore.png)
 
@@ -101,7 +101,7 @@ too), STE, TT and FireBee, under TOS, EmuTOS and MiNT.
   accessory, first and second boot (`acc_test.py`); the two side by side under XaAES (`par_test.py`).
 - `make aranym`: MiNT and XaAES on a 32-bit screen.
 
-## Licence
+## License
 
 EBackup is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
 License as published by the Free Software Foundation, either version 2 of the License, or (at your option) any
