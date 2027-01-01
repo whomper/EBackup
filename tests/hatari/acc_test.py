@@ -40,6 +40,9 @@ import speed  # noqa: E402
 failed = 0
 
 
+# EB_ACC: another EBACKUP.ACC to try (an earlier release, to see a case fail on it)
+ACCFILE = os.environ.get("EB_ACC") or os.path.join(ROOT, "binary", "ebackup.acc")
+
 def check(ok, what):
     global failed
     print("%s %s" % ("ok  " if ok else "FAIL", what), flush=True)
@@ -56,7 +59,7 @@ def crashed(r):
 
 
 def world(r):
-    r.put(os.path.join(ROOT, "binary", "ebackup.acc"))
+    r.put(ACCFILE)
     r.write("EBACKUP.INF", "[OPTIONS]\nATARI=Rig\nNATFEATS=1\nLOG=1\nFOLDER=C:\\\n"
                            "[SET]\nNAME=Docs\nFOLDER=C:\\DOCS\nWHEN=every 1\nTO=C:\\BACKUP\n")
     docs = os.path.join(r.hd, "DOCS")
@@ -96,7 +99,7 @@ def second_boot(work, machine, nvdi, first):
     check(m is not None, "first boot: the accessory wrote the memory it measured (%s)" % (m and m.group(0)))
     r = speed.Rig(os.path.join(work, machine.replace(":", "-") + "-again"), machine, nvdi=nvdi, display=":94")
     try:
-        r.put(os.path.join(ROOT, "binary", "ebackup.acc"))
+        r.put(ACCFILE)
         for d in ("DOCS", "BACKUP"):
             shutil.copytree(os.path.join(first, d), os.path.join(r.hd, d))
         with open(os.path.join(r.hd, "DOCS", "F03.TXT"), "ab") as f:
@@ -124,7 +127,7 @@ def ask_test(work, machine, nvdi):
     it and opens the window, the log going there"""
     r = speed.Rig(os.path.join(work, machine.replace(":", "-") + "-ask"), machine, nvdi=nvdi, display=":94")
     try:
-        r.put(os.path.join(ROOT, "binary", "ebackup.acc"))
+        r.put(ACCFILE)
         r.write("EBACKUP.INF", "[OPTIONS]\nATARI=Rig\nNATFEATS=1\nLOG=1\n"
                                "[SET]\nNAME=Docs\nFOLDER=C:\\DOCS\nWHEN=hand\nTO=C:\\BACKUP\n")
         os.makedirs(os.path.join(r.hd, "DOCS"))
@@ -132,7 +135,10 @@ def ask_test(work, machine, nvdi):
         with open(os.path.join(r.hd, "DOCS", "A.TXT"), "wb") as f:
             f.write(b"a\r\n")
         r.start(boot=180)
-        time.sleep(15)
+        end = time.time() + 150
+        while time.time() < end and "EBACKACC" not in logtext(r):	# the accessory is up (slower with NVDI)
+            time.sleep(3)
+        time.sleep(5)
         r.menu(20, 60)
         time.sleep(5)
         r.shot("6-ask")
