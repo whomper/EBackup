@@ -990,12 +990,7 @@ static int window_once(void)
 /* EBackup's folder is there: FOLDER= in EBACKUP.INF names a folder that exists (a bare drive's root always does) */
 static int folder_there(const char *p)
 {
-	FSENT e;
-	if (!p[0])
-		return 0;
-	if (p[1] == ':' && p[2] == '\\' && !p[3])
-		return 1;
-	return fs_stat(p, &e) >= 0;
+	return p[0] && fs_isdir(p);	/* (fs_stat lists files only: a folder isn't found by it; a root is fs_isdir's too) */
 }
 
 /* No folder known, or the one in the INF gone: ask where it is (guidelines 6.1, as ECal's and EContact's

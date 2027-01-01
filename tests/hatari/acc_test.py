@@ -158,6 +158,14 @@ def ask_test(work, machine, nvdi):
         check("EBACKUPACC opened" in r.console(), "ask: Use C: opened the window")
         r.key("Return")				# the window's OK
         time.sleep(3)
+        # a folder that is there is never asked about again: the window opens at once (FOLDER=C:\\EBACKUP, a real folder)
+        r.menu(20, 60)
+        time.sleep(5)
+        r.shot("6d-again")
+        check(r.console().count("EBACKUPACC opened") == 2 and logtext(r).count("EBackup's folder asked for") == 1,
+              "ask: a folder that exists isn't asked about again")
+        r.key("Return")
+        time.sleep(2)
         have = [n for n in os.listdir(os.path.join(r.hd, "EBACKUP")) if n.lower() == "ebackup.log"]
         check(bool(have), "ask: the log is in EBackup's folder (%s)" % have)
         bad = crashed(r)
